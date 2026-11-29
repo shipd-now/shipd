@@ -22,7 +22,7 @@ Next came a review feature and a pull-request feature.
 
 ## automikk
 
-I started to think of the set as "automikk", a way for me to replace my own work with automation, before it had a repository. Eventually I put most of it into one repository. The automikk repository dates its first commit 2026-07-22.
+I started to think of the set as "automikk", a way for me to replace my own work with automation, before it had a repository. Eventually I put most of it into one repository.
 
 I used the tools every day. I kept improving them, and I kept adding skills.
 
