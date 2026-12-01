@@ -17,12 +17,13 @@ or approve the epic, see [Epics](epics.md).
 Autopilot runs in one of two modes:
 
 - **In-session drive** — the default. The skill drives the members inside
-  your session, in waves. It drives `unplanned` members from the plan stage
-  and `ready` members from the build stage.
+  your session, in waves.
 - **Detached run** — request it as `/s:autopilot <epic> detached`. A headless
-  driver runs in the foreground and drives `unplanned` members one at a time.
+  driver runs in the foreground and drives the members one at a time.
 
-Each mode reports every other member state and leaves that member alone.
+Both modes drive `unplanned` members from the plan stage and `ready` members
+from the build stage. Each mode reports every other member state and leaves
+that member alone.
 
 ## How to run it
 
