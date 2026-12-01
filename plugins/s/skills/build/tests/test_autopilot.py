@@ -138,6 +138,56 @@ class SelectionTest(unittest.TestCase):
                          {("done", "archived"), ("bounced", "rejected"),
                           ("building", "active")})
 
+    def test_all_ready_members_are_driven(self):
+        members = [
+            self._m("a", "high", state="ready", order=0),
+            self._m("b", "low", state="ready", order=1),
+        ]
+        to_drive, skipped = autopilot.select_and_order(members)
+        self.assertEqual([m.slug for m in to_drive], ["b", "a"])
+        self.assertEqual(skipped, [])
+
+    def test_ready_and_unplanned_share_one_risk_order(self):
+        members = [
+            self._m("hi", "high", state="ready", order=0),
+            self._m("lo", "low", state="unplanned", order=1),
+        ]
+        to_drive, skipped = autopilot.select_and_order(members)
+        self.assertEqual([m.slug for m in to_drive], ["lo", "hi"])
+        self.assertEqual(skipped, [])
+
+    def test_ready_dependency_orders_before_its_dependent(self):
+        a = self._m("a", "high", state="ready", order=0)
+        b = autopilot.Member(slug="b", description="", risk="low",
+                             state="unplanned", order=1, after=["a"])
+        to_drive, skipped = autopilot.select_and_order([a, b])
+        self.assertEqual([m.slug for m in to_drive], ["a", "b"])
+        self.assertEqual(skipped, [])
+
+    def test_other_states_are_skipped_beside_a_ready_member(self):
+        members = [
+            self._m("d", "low", state="draft", order=0),
+            self._m("r", "low", state="rejected", order=1),
+            self._m("go", "low", state="ready", order=2),
+            self._m("act", "low", state="active", order=3),
+            self._m("arc", "low", state="archived", order=4),
+        ]
+        to_drive, skipped = autopilot.select_and_order(members)
+        self.assertEqual([m.slug for m in to_drive], ["go"])
+        self.assertEqual([(m.slug, m.state) for m in skipped],
+                         [("d", "draft"), ("r", "rejected"),
+                          ("act", "active"), ("arc", "archived")])
+
+    def test_unplanned_only_states_skip_a_ready_member(self):
+        members = [
+            self._m("go", "low", state="unplanned", order=0),
+            self._m("planned", "low", state="ready", order=1),
+        ]
+        to_drive, skipped = autopilot.select_and_order(
+            members, states=("unplanned",))
+        self.assertEqual([m.slug for m in to_drive], ["go"])
+        self.assertEqual([m.slug for m in skipped], ["planned"])
+
 
 class AfterOrderTest(AutopilotTestBase):
     """member-selection-and-order: the detached drive follows ``After`` layers,
@@ -1073,6 +1123,54 @@ class RunTest(AutopilotTestBase):
         self.assertIn("a", text)
         self.assertIn("b", text)
         self.assertIn("plan", text)
+
+    def _recording_run(self):
+        """Run the epic with a driver that records each pipeline it receives;
+        return ``(pipelines by slug, report)``."""
+        received = {}
+
+        def driver(root, epic, member, pipeline, heartbeat=None):
+            received[member.slug] = [e.get("stage") for e in pipeline]
+            return autopilot.MemberResult(outcome="shipped",
+                                          pr_url="http://pr/" + member.slug)
+
+        report = autopilot.run(self.root, "ep", member_driver=driver,
+                               sync_fn=lambda *a, **k: None,
+                               out=lambda *_: None)
+        return received, report
+
+    def test_ready_member_enters_at_build(self):
+        _make_epic(self.root, "ep", [("a", "low")])
+        _plant_planned(self.root, "a", "ready")
+        received, _report = self._recording_run()
+        stages = received["a"]
+        self.assertEqual(stages[0], "build")
+        self.assertNotIn("plan", stages)
+        self.assertNotIn("gate", stages)
+
+    def test_unplanned_member_enters_at_plan(self):
+        _make_epic(self.root, "ep", [("a", "low")])
+        received, _report = self._recording_run()
+        stages = received["a"]
+        self.assertEqual(stages[0], "plan")
+        self.assertIn("gate", stages)
+        self.assertIn("build", stages)
+
+    def test_all_ready_epic_drives_every_member(self):
+        _make_epic(self.root, "ep", [("a", "low"), ("b", "high")])
+        _plant_planned(self.root, "a", "ready")
+        _plant_planned(self.root, "b", "ready")
+        received, report = self._recording_run()
+        self.assertEqual(sorted(received), ["a", "b"])
+        self.assertEqual(report["skipped"], [])
+
+    def test_dry_run_names_each_entry_stage(self):
+        _make_epic(self.root, "ep", [("a", "low"), ("b", "low")])
+        _plant_planned(self.root, "b", "ready")
+        lines = []
+        autopilot.run(self.root, "ep", dry_run=True, out=lines.append)
+        self.assertIn("  a (risk low, from plan)", lines)
+        self.assertIn("  b (risk low, from build)", lines)
 
     def _after_run(self, a_result):
         _make_epic(self.root, "ep", [("a", "low"), ("b", "low")],

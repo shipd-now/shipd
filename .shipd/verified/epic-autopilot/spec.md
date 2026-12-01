@@ -39,15 +39,15 @@ carrying its own copy of the loop.
 ### Requirement: Member selection and order
 id: member-selection-and-order
 
-Given an epic at `ready` or `active`, the autopilot SHALL drive only stub
-members whose derived state is `unplanned`, ordered in dependency layers
-over the stub table's `After` column: an edge runs from each unplanned
-member to every `After` slug that is itself unplanned (a dependency in any
-other state is satisfied); members with no unsatisfied edge form the next
+Given an epic at `ready` or `active`, the autopilot SHALL drive the stub
+members whose derived state is `unplanned` or `ready`, ordered in dependency
+layers over the stub table's `After` column: an edge runs from each driven
+member to every `After` slug that is itself driven (a dependency in any
+other state adds no edge); members with no unsatisfied edge form the next
 layer, ordered by the Risk rating ascending (`low`, `medium`, `high`), ties
 broken by table order, and the layers are concatenated. Where the table has
 no `After` column or every cell is empty, that order SHALL be the
-risk-ascending order exactly as before. If the `After` column holds a
+risk-ascending order over both states. If the `After` column holds a
 dependency cycle, then the autopilot SHALL refuse to run, naming the cycle's
 slugs in order and the linter's single-epic mode as the remedy, and SHALL
 drive nothing. The dry run SHALL print the order under the label
@@ -77,6 +77,30 @@ SHALL never be re-driven.
 - **GIVEN** a member whose plan sits at `rejected`
 - **WHEN** a run executes
 - **THEN** that member is reported as rejected and not driven
+
+#### Scenario: A ready member is driven
+- **GIVEN** an epic whose members are all `ready`
+- **WHEN** a run starts
+- **THEN** every member is driven and the report's `skipped` list is empty
+
+#### Scenario: Both states share one order
+- **GIVEN** a `ready` member rated high and an `unplanned` member rated low,
+  with no `After` column
+- **WHEN** a run starts
+- **THEN** the driving order is the low member, then the high member
+
+#### Scenario: A ready dependency orders before its dependent
+- **GIVEN** a `ready` member `a` rated high and an `unplanned` member `b`
+  rated low, with `b`'s `After` cell naming `a`
+- **WHEN** a run starts
+- **THEN** the driving order is `a` then `b`
+
+#### Scenario: Other states are reported and left alone
+- **GIVEN** members in the `draft`, `rejected`, `active`, and `archived`
+  states beside one `ready` member
+- **WHEN** a run starts
+- **THEN** only the `ready` member is driven and the report's `skipped` list
+  holds the other four under their states
 
 ### Requirement: Pipeline-honoring stage execution
 id: pipeline-stage-execution
@@ -470,8 +494,8 @@ auto-selection unchanged.
 
 #### Scenario: Auto-selection is untouched
 - **WHEN** a normal epic run (no targeted member) is driven
-- **THEN** members are still selected and ordered over the `unplanned` set
-  exactly as `member-selection-and-order` states
+- **THEN** members are still selected and ordered over the `unplanned` and
+  `ready` set exactly as `member-selection-and-order` states
 
 ### Requirement: Stale worktree reclaim
 id: stale-worktree-reclaim
@@ -1659,9 +1683,10 @@ The page SHALL state:
   with no human present, one worktree and one branch per member, and that
   the epic approval is the last human gate;
 - the two modes: the in-session drive, which is the default and drives
-  `unplanned` and `ready` members in waves, and the detached run, requested
-  as `/s:autopilot <epic> detached`, which drives `unplanned` members one at
-  a time;
+  members in waves, and the detached run, requested as
+  `/s:autopilot <epic> detached`, which drives members one at a time;
+- that both modes drive `unplanned` members from the plan stage and `ready`
+  members from the build stage;
 - the run as numbered steps: the launch preflight, the launch brief, the
   drive, and the run summary;
 - that the preflight prints `ok`, `warn`, and `fail` lines, and that one
@@ -1693,7 +1718,7 @@ command on the page SHALL be a `/s:` skill, a `shipd` verb, or the
 #### Scenario: Page covers both modes
 - **WHEN** `docs/autopilot.md` is inspected
 - **THEN** it names the in-session drive as the default, the `detached`
-  invocation, and which member states each mode drives
+  invocation, and that both modes drive `unplanned` and `ready` members
 
 #### Scenario: Page covers park and resume
 - **WHEN** `docs/autopilot.md` is inspected
@@ -1716,3 +1741,30 @@ command on the page SHALL be a `/s:` skill, a `shipd` verb, or the
 - **THEN** it exits 0 with the file marked `how-to`, the file names no
   `autopilot.py`, `dashboard.py`, or `spec_status.py` path, and every
   relative link resolves to an existing file
+
+### Requirement: Detached run entry stage
+id: detached-entry-stage
+
+When the detached epic run drives a member, the autopilot SHALL hand that
+member's drive the resolved pipeline sliced to start at the first entry whose
+stage matches the member's state: `plan` for an `unplanned` member, `build`
+for a `ready` member. Where no entry matches, it SHALL hand over the whole
+pipeline. The dry run SHALL print each driven member on its own line as
+`<slug> (risk <risk>, from <stage>)`.
+
+#### Scenario: A ready member enters at build
+- **GIVEN** an epic with one `ready` member and the default pipeline
+- **WHEN** a detached epic run executes
+- **THEN** the member driver receives a pipeline whose first entry is the
+  `build` stage, holding no `plan` or `gate` entry
+
+#### Scenario: An unplanned member enters at plan
+- **GIVEN** an epic with one `unplanned` member and the default pipeline
+- **WHEN** a detached epic run executes
+- **THEN** the member driver receives a pipeline whose first entry is the
+  `plan` stage, still holding the `gate` and `build` entries
+
+#### Scenario: The dry run names each entry stage
+- **GIVEN** an `unplanned` member `a` and a `ready` member `b`, both rated low
+- **WHEN** the dry run prints the member order
+- **THEN** it prints `a (risk low, from plan)` and `b (risk low, from build)`

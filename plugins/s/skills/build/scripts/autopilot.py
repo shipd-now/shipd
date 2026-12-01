@@ -2,12 +2,13 @@
 """autopilot.py — the epic autopilot: plan → gate → build → PR, per member.
 
 Given an approved epic (``ready`` or ``active``), the autopilot drives its
-unplanned member changes to shipped PRs without human interaction. Members are
-selected and ordered by the stub table's ``After`` dependency layers, then
-risk-ascending within a layer (an ``After`` cycle refuses the run); each is
-driven through the resolved
+``unplanned`` and ``ready`` member changes to shipped PRs without human
+interaction. Members are selected and ordered by the stub table's ``After``
+dependency layers, then risk-ascending within a layer (an ``After`` cycle
+refuses the run); each is driven through the resolved
 ``autonomous-pipeline`` (skips, replacements, custom steps honored) in its own
-worktree/branch. Gate rejections park a member for human enrichment; other
+worktree/branch, entering at ``plan`` when ``unplanned`` and at ``build`` when
+``ready``. Gate rejections park a member for human enrichment; other
 stage failures get re-driven up to the entry's fresh-attempt budget (its
 ``autopilot.attempts``, three by default) before parking the member as
 ``needs-human`` with a resumable session id. Every run ends with a report —
@@ -95,6 +96,10 @@ PRE_APPROVAL_STAGES = ("research", "epic")
 
 # Risk ordering for member selection (unknown ratings sort last).
 RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+
+# Member states the detached run drives by default; exactly the keys of
+# ``_ENTRY_STAGE`` (declared here, ahead of ``select_and_order``'s default).
+DRIVE_STATES = ("unplanned", "ready")
 
 TIMEOUT_DEFAULT = session_driver.TIMEOUT_DEFAULT
 MAX_RESUMES_DEFAULT = session_driver.MAX_RESUMES_DEFAULT
@@ -187,9 +192,10 @@ def parse_members(root, epic):
     return members
 
 
-def select_and_order(members):
+def select_and_order(members, states=DRIVE_STATES):
     """Split ``members`` into ``(to_drive, skipped)``. ``to_drive`` is the
-    ``unplanned`` members in ``After`` dependency layers (:func:`_plan_layers`,
+    members whose state is in ``states`` (``unplanned`` and ``ready`` by
+    default) in ``After`` dependency layers (:func:`_plan_layers`,
     flattened), each layer ordered by Risk ascending (``low`` < ``medium`` <
     ``high``) with ties broken by table order — without an ``After`` column
     every member sits in one layer, so the order is plain risk-ascending.
@@ -202,10 +208,10 @@ def select_and_order(members):
         raise AutopilotError(
             "After column has a dependency cycle: %s; fix the stub table "
             "(spec_lint.py --epic <epic>)" % " -> ".join(cycle))
-    unplanned = [m for m in members if m.state == "unplanned"]
-    to_drive = [m for layer in _plan_layers(unplanned, max(len(unplanned), 1))
+    selected = [m for m in members if m.state in states]
+    to_drive = [m for layer in _plan_layers(selected, max(len(selected), 1))
                 for m in layer]
-    skipped = [m for m in members if m.state != "unplanned"]
+    skipped = [m for m in members if m.state not in states]
     return to_drive, skipped
 
 
@@ -226,9 +232,9 @@ def member_capabilities(root, slug):
 
 
 def _plan_layers(to_drive, parallel):
-    """Dependency layers over the unplanned ``to_drive`` members (Kahn's
-    algorithm). An edge runs from a member to each ``after`` slug that is
-    itself unplanned; a dependency in any other state is satisfied. Each layer
+    """Dependency layers over the ``to_drive`` members (Kahn's algorithm).
+    An edge runs from a member to each ``after`` slug that is itself in
+    ``to_drive``; a dependency outside that list adds no edge. Each layer
     sorts risk-ascending then by table order and is chunked to ``parallel``.
     A cycle never reaches here — :func:`select_and_order` refuses it first."""
     pending = {m.slug: m for m in to_drive}
@@ -275,7 +281,7 @@ def compute_waves(root, epic, parallel, command_fn=None):
     if not os.path.isfile(_epic_file(root, epic)):
         raise AutopilotError("epic not found: %s" % epic)
     members = parse_members(root, epic)
-    to_drive, skipped = select_and_order(members)
+    to_drive, skipped = select_and_order(members, states=("unplanned",))
 
     def _entry(member, capabilities):
         return {"slug": member.slug, "risk": member.risk,
@@ -1856,7 +1862,9 @@ def run(root, epic, *, max_members=None, dry_run=False,
         model_base=None,
         member_driver=None,
         sync_fn=None, heartbeat=None, out=print):
-    """Drive ``epic``'s unplanned members and return the run report dict.
+    """Drive ``epic``'s ``unplanned`` and ``ready`` members and return the run
+    report dict. Each member receives the pipeline sliced to its entry stage
+    (:func:`entry_stage`): ``plan`` when ``unplanned``, ``build`` when ``ready``.
 
     ``member_driver`` and ``sync_fn`` are injectable seams (defaults do live
     work). ``dry_run`` prints the member order and resolved pipeline and drives
@@ -1910,7 +1918,8 @@ def run(root, epic, *, max_members=None, dry_run=False,
         out("Harness: %s" % harness)
         out("Member order (After, then risk ascending):")
         for m in to_drive:
-            out("  %s (risk %s)" % (m.slug, m.risk or "?"))
+            out("  %s (risk %s, from %s)"
+                % (m.slug, m.risk or "?", entry_stage(m.state)))
         out("Resolved pipeline:")
         for entry in pipeline:
             out("  - %s" % _entry_label(entry))
@@ -1951,7 +1960,11 @@ def run(root, epic, *, max_members=None, dry_run=False,
                     out("Member %s: not driven — %s"
                         % (member.slug, result.reason))
                 else:
-                    result = member_driver(root, epic, member, pipeline, hb)
+                    result = member_driver(
+                        root, epic, member,
+                        _pipeline_from_stage(pipeline,
+                                             entry_stage(member.state)),
+                        hb)
                 outcomes[member.slug] = result.outcome
                 if result.outcome == "shipped":
                     report["shipped"].append(
@@ -2116,7 +2129,8 @@ def _print_waves(result, as_json=False, out=print):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Drive an approved epic's unplanned members to shipped PRs.")
+        description="Drive an approved epic's unplanned and ready members to "
+                    "shipped PRs.")
     parser.add_argument("epic", help="the epic slug to deliver")
     parser.add_argument("--root", default=os.getcwd(),
                         help="repository root (default: cwd)")

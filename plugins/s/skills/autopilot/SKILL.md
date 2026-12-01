@@ -74,13 +74,13 @@ required argument to `/s:autopilot <epic>`.
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/skills/build/scripts/spec_status.py" epic-show <epic>
    ```
-   What gets driven depends on the mode decided above: the **detached** run
-   drives only the members shown as `unplanned`, in `After`, then risk-ascending
-   order, and reports every other state (`ready`, `rejected`, `active`,
-   `archived`, …) without touching them. The **in-session** drive additionally
-   drives members shown as `ready` (entering at the `build` stage — see Entry
-   stage per member below), so only states other than `unplanned` and `ready`
-   are left undriven and merely reported.
+   Both modes decided above drive the same members: those shown as
+   `unplanned` enter at the `plan` stage and those shown as `ready` enter at
+   the `build` stage (see Entry stage per member below). The **detached** run
+   drives them one at a time, in `After`, then risk-ascending order; the
+   **in-session** drive runs them in waves. Every other state (`draft`,
+   `rejected`, `active`, `archived`, …) is left undriven and merely
+   reported.
 3. **Show the resolved pipeline** the run will honor:
    ```
    python3 "${CLAUDE_PLUGIN_ROOT}/skills/build/scripts/spec_status.py" pipeline-show
@@ -658,12 +658,12 @@ line and the anchor beside it, and the run report records them as
 `stage_effort` and `session_model` — surface them in the launch brief. A
 `models` config map pins a level to a concrete model, and a `model` key names
 the base a variant harness (OpenCode) appends a level to; both are optional.
-The autopilot creates a worktree per member, drives plan → gate → build (honoring
-skips, replacements, custom steps, and tool bindings), and — on a gate context
-rejection — drives a single oracle-backed enrichment session and re-runs the gate
-before parking the member as `rejected` only if that attempt still does not pass;
-it parks otherwise-failing members, writes a JSON report, and — when any member PR
-merged — runs the epic-sync close-out. You do not intervene in any driven session.
+The autopilot creates a worktree per member, drives an `unplanned` member plan →
+gate → build and a `ready` member from `build` on (honoring skips, replacements,
+custom steps, and tool bindings); on a gate context rejection it drives one
+oracle-backed enrichment session and re-runs the gate, parking the member as
+`rejected` only if it still fails. It parks other failing members, writes a JSON
+report, and runs epic-sync once a PR merged. You do not intervene in any session.
 
 ## Phase 4 — Detached run: relay the report
 
