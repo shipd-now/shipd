@@ -187,9 +187,10 @@ class YamlDialectTest(unittest.TestCase):
         # `forget`'s description names `/s:remember`; the generator quotes on
         # any colon, so this is the shipped tree's own escaping case.
         self.assertIn(":", hb.description("forget"))
-        values = dict(frontmatter(self.render("cursor", "forget")))
-        self.assertEqual(values["description"],
-                         '"%s"' % hb.description("forget"))
+        values = dict(frontmatter(self.render("claude-code", "forget")))
+        self.assertEqual(
+            values["description"],
+            '"%s"' % hg.localize(hb.description("forget"), "/shipd:{command}"))
 
     def test_the_marker_is_the_first_line_after_the_frontmatter(self):
         lines = body_lines(self.render("cursor"))
@@ -197,9 +198,37 @@ class YamlDialectTest(unittest.TestCase):
 
     def test_the_rendered_body_follows(self):
         text = self.render("cursor")
-        expected = hb.render("plan", hr.get("cursor")["features"],
-                             refs_dir=REFS)
+        expected = hg.localize(
+            hb.render("plan", hr.get("cursor")["features"], refs_dir=REFS),
+            hr.get("cursor")["invoke"])
         self.assertTrue(text.endswith(expected), text[-200:])
+
+
+class CommandMentionTest(unittest.TestCase):
+    """`/s:<command>` mentions are rewritten to the harness's invocation."""
+
+    def test_opencode_plan_hands_off_to_shipd_build(self):
+        text = hg.render(hr.get("opencode"), "plan", refs=REFS)
+        self.assertIn("/shipd-build", text)
+        self.assertIsNone(re.search(r"/s:[a-z]", text))
+
+    def test_claude_code_forget_description_is_quoted_and_localized(self):
+        text = hg.render(hr.get("claude-code"), "forget", refs=REFS)
+        values = dict(frontmatter(text))
+        self.assertTrue(values["description"].startswith('"'))
+        self.assertIn("/shipd:remember", values["description"])
+
+    def test_repo_reference_names_the_dash_form(self):
+        payloads = dict(hg._reference_payloads("repo", os.getcwd(), None))
+        texts = [t for path, t in payloads.items()
+                 if os.path.basename(path) == "onboard.md"]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("/shipd-onboard next", texts[0])
+        self.assertNotIn("/s:onboard", texts[0])
+
+    def test_unknown_command_is_left_alone(self):
+        self.assertEqual(hg.localize("run /s:nope now", "/shipd-{command}"),
+                         "run /s:nope now")
 
 
 class MarkdownHeadersDialectTest(unittest.TestCase):
@@ -209,7 +238,9 @@ class MarkdownHeadersDialectTest(unittest.TestCase):
         self.assertNotIn("---\n", text.split("\n\n")[0])
         lines = text.splitlines()
         self.assertEqual(lines[0], "# shipd-plan")
-        self.assertEqual(lines[1], hb.description("plan"))
+        self.assertEqual(
+            lines[1], hg.localize(hb.description("plan"),
+                                  hr.get("cline")["invoke"]))
         self.assertEqual(lines[2], "")
         self.assertEqual(lines[3], hg.MARKER)
 
@@ -220,8 +251,9 @@ class MarkdownHeadersDialectTest(unittest.TestCase):
 
     def test_the_rendered_body_follows(self):
         text = hg.render(hr.get("cline"), "plan", refs=REFS)
-        expected = hb.render("plan", hr.get("cline")["features"],
-                             refs_dir=REFS)
+        expected = hg.localize(
+            hb.render("plan", hr.get("cline")["features"], refs_dir=REFS),
+            hr.get("cline")["invoke"])
         self.assertTrue(text.endswith(expected), text[-200:])
 
 
@@ -247,7 +279,9 @@ class ConventionsDialectTest(unittest.TestCase):
         for command in hb.commands():
             with self.subTest(command=command):
                 self.assertIn("- shipd-%s — %s"
-                              % (command, hb.description(command)), text)
+                              % (command, hg.localize(
+                                  hb.description(command), "shipd-{command}")),
+                              text)
 
     def test_the_preamble_is_spliced_in_whole(self):
         text = self.render()
@@ -392,7 +426,8 @@ class AgentRenderingTest(unittest.TestCase):
                 description, plugin_body = self.plugin_parts(role)
                 self.assertIn("description: %s\n" % hg.yaml_scalar(description),
                               text)
-                self.assertTrue(text.rstrip("\n").endswith(plugin_body))
+                self.assertTrue(text.rstrip("\n").endswith(
+                    hg.localize(plugin_body, "/shipd:{command}")))
 
     def test_agent_surface_paths(self):
         claude = hr.get("claude-code")

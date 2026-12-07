@@ -117,13 +117,34 @@ def yaml_scalar(value):
     return text
 
 
-def frontmatter_value(field, command, base_dir=None):
+REFERENCE_INVOKE = "/shipd-{command}"
+_S_COMMAND_RE = re.compile(r"/s:([a-z0-9-]+)")
+
+
+def localize(text, pattern, base_dir=None):
+    """``text`` with each ``/s:<command>`` mention naming a body-template
+    command rewritten to ``pattern`` formatted with that id. A ``/s:`` token
+    naming no known command stays unchanged."""
+    known = set(harness_bodies.commands(base_dir))
+
+    def swap(match):
+        if match.group(1) in known:
+            return pattern.format(command=match.group(1))
+        return match.group(0)
+
+    return _S_COMMAND_RE.sub(swap, text)
+
+
+def frontmatter_value(field, command, base_dir=None, invoke=None):
     """The value the fixed table gives ``field`` for ``command``, or ``None``
     when it declares none — such a field is omitted from the render."""
     if field in ("name", "id", "title"):
         return command_id(command)
     if field == "description":
-        return harness_bodies.description(command, base_dir)
+        description = harness_bodies.description(command, base_dir)
+        if invoke is not None and description is not None:
+            return localize(description, invoke, base_dir)
+        return description
     return FIXED_FRONTMATTER.get(field)
 
 
@@ -132,7 +153,7 @@ def _yaml_head(entry, command, base_dir):
     declared fields, in the order it declares them."""
     lines = ["---"]
     for field in entry["frontmatter"]:
-        value = frontmatter_value(field, command, base_dir)
+        value = frontmatter_value(field, command, base_dir, entry["invoke"])
         if value is None:
             continue
         lines.append("%s: %s" % (field, yaml_scalar(value)))
@@ -140,11 +161,12 @@ def _yaml_head(entry, command, base_dir):
     return "".join("%s\n" % line for line in lines)
 
 
-def _headers_head(command, base_dir):
+def _headers_head(command, base_dir, invoke):
     """The ``markdown-headers`` dialect's block: the heading, the description
     line, and a blank — the same two facts the frontmatter carries, for a
     harness that reads prose rather than metadata."""
-    description = harness_bodies.description(command, base_dir) or ""
+    description = localize(
+        harness_bodies.description(command, base_dir) or "", invoke, base_dir)
     return "# %s\n%s\n\n" % (command_id(command), description)
 
 
@@ -178,7 +200,7 @@ def command_index(base_dir=None):
     return "\n".join(lines)
 
 
-def render_conventions(base_dir=None):
+def render_conventions(base_dir=None, invoke="shipd-{command}"):
     """The whole text of a ``conventions-file`` harness's single generated
     file: :data:`MARKER`, then the authored template with ``{preamble}`` and
     ``{command_index}`` substituted. No frontmatter, no feature gates — the
@@ -187,7 +209,7 @@ def render_conventions(base_dir=None):
     text = text.replace(PREAMBLE_PLACEHOLDER,
                         _partial(harness_bodies.PREAMBLE, base_dir).strip())
     text = text.replace(INDEX_PLACEHOLDER, command_index(base_dir))
-    return "%s\n\n%s" % (MARKER, text)
+    return "%s\n\n%s" % (MARKER, localize(text, invoke, base_dir))
 
 
 def render(entry, command=None, refs=None, base_dir=None):
@@ -203,16 +225,17 @@ def render(entry, command=None, refs=None, base_dir=None):
     """
     dialect = entry["dialect"]
     if dialect == CONVENTIONS_DIALECT:
-        return render_conventions(base_dir)
+        return render_conventions(base_dir, entry["invoke"])
     if dialect == "yaml":
         head = _yaml_head(entry, command, base_dir)
     elif dialect == "markdown-headers":
-        head = _headers_head(command, base_dir)
+        head = _headers_head(command, base_dir, entry["invoke"])
     else:
         raise ValueError("no renderer for the %r dialect (harness %r)"
                          % (dialect, entry["id"]))
     body = harness_bodies.render(command, entry["features"], refs_dir=refs,
                                  base_dir=base_dir)
+    body = localize(body, entry["invoke"], base_dir)
     return "%s%s\n\n%s" % (head, MARKER, body)
 
 
@@ -333,6 +356,7 @@ def render_agent(entry, role, base_dir=None):
     if entry["agent"] is None:
         return None
     description, body = agent_source(role, base_dir)
+    body = localize(body, entry["invoke"], base_dir)
     return "%s%s\n\n%s" % (_agent_head(entry, role, description), MARKER, body)
 
 
@@ -535,6 +559,7 @@ def _reference_payloads(mode, root, base_dir):
         text = harness_bodies.reference(command, base_dir)
         if text is None:
             continue
+        text = localize(text, REFERENCE_INVOKE, base_dir)
         payloads.append((os.path.join(directory, "%s.md" % command),
                          "%s\n\n%s" % (MARKER, text)))
     return payloads

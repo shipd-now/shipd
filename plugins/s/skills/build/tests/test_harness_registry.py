@@ -39,7 +39,7 @@ KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The dialects an entry may declare; only ``yaml`` emits frontmatter fields.
 DIALECTS = ("yaml", "markdown-headers", "conventions-file")
 
-ENTRY_KEYS = {"id", "name", "repo_pattern", "user_dir", "dialect",
+ENTRY_KEYS = {"id", "name", "invoke", "repo_pattern", "user_dir", "dialect",
               "frontmatter", "features", "agent"}
 
 AGENT_KEYS = {"repo_pattern", "user_dir", "dialect", "frontmatter", "extra"}
@@ -77,6 +77,19 @@ class EntryShapeTest(unittest.TestCase):
                 self.assertEqual(set(entry), ENTRY_KEYS)
                 self.assertIn(entry["dialect"], DIALECTS)
                 self.assertTrue(entry["name"])
+
+    def test_invoke_patterns(self):
+        special = {"opencode": "/shipd-{command}",
+                   "claude-code": "/shipd:{command}",
+                   "codex": "/prompts:shipd-{command}",
+                   "cline": "/shipd-{command}.md",
+                   "aider": "shipd-{command}"}
+        for entry in hr.HARNESSES:
+            with self.subTest(harness=entry["id"]):
+                self.assertIn("{command}", entry["invoke"])
+                self.assertEqual(
+                    entry["invoke"],
+                    special.get(entry["id"], "/shipd-{command}"))
 
     def test_features_are_a_subset_of_the_vocabulary(self):
         for entry in hr.HARNESSES:
