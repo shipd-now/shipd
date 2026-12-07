@@ -114,6 +114,17 @@ class PagingTest(unittest.TestCase):
         entry = out["files"][0]
         self.assertEqual(len(entry["hunks"]), 1)
 
+    def test_new_file_content_survives_small_budget(self):
+        self._write("fresh.py", "".join(
+            f"value_{i} = '{'x' * 90}'\n" for i in range(500)))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "fresh")
+        _, out = self._diff("--max-bytes", "2000", "--file", "fresh.py")
+        entry = out["files"][0]
+        self.assertEqual(entry["kind"], "added")
+        self.assertIn("content", entry)
+        self.assertGreater(len(entry["content"]), 40000)
+
     def test_zero_max_bytes_disables_budget(self):
         _, out = self._diff("--max-bytes", "0")
         self.assertFalse(any(f.get("truncated") for f in out["files"]))

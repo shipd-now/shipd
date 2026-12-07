@@ -41,7 +41,7 @@ Each file below is read only when its condition fires — not by default.
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/new-code-checks.md` | a function, class, guard, or helper is new in the diff |
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/pr-description.md` | a pull request's title and description are available |
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/call-site-tracing.md` | a changed signature, constant, guard, or helper needs chasing to its call sites |
-| `${CLAUDE_PLUGIN_ROOT}/skills/review/references/fan-out.md` | the Agent tool is available, so the review runs as an orchestrator over `review-finder` sub-agents |
+| `${CLAUDE_PLUGIN_ROOT}/skills/review/references/fan-out.md` | the Agent tool is available, so the review runs as an orchestrator over `s:review-finder` sub-agents |
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/minor-findings.md` | the breadth finder, or a single-context breadth sweep, rates a minor defect |
 
 ## Determine what to review
@@ -89,7 +89,7 @@ and post nothing to a pull request.
 ## Orchestration
 
 Where the Agent tool is available, run as a thin orchestrator: resolve the
-endpoints, run `semdiff files`, score the effort, spawn `review-finder`
+endpoints, run `semdiff files`, score the effort, spawn `s:review-finder`
 sub-agents by lens in one message, run `review-gate merge` over their
 findings, spawn one `verify` finder over the merged candidates, apply
 calibration, then present or post. Each finder returns an object of

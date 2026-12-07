@@ -1963,6 +1963,12 @@ class FanOutFilesTest(unittest.TestCase):
             self.assertNotIn(other, row)
         self.assertIn("only correctness and breadth", text)
 
+    def test_spawn_instructions_use_the_registered_agent_type(self):
+        for path in (SKILL_MD, FAN_OUT_MD):
+            text = _read(path)
+            self.assertNotRegex(text, r"(?<!s:)review-finder", path)
+            self.assertIn("s:review-finder", text)
+
     def test_finder_declares_exactly_the_four_tools(self):
         text = _read(REVIEW_FINDER_MD)
         front = text.split("---")[1]

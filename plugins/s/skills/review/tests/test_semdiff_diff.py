@@ -151,6 +151,26 @@ class DiffTestCase(unittest.TestCase):
         self._write("src/ws.py", "def c():\n        return 3\n")
         self._write("src/new.py", "def brand_new():\n    return 0\n")
 
+    def test_git_diff_config_is_ignored(self):
+        """diff.external, textconv and color.diff must not reach hunks."""
+        rc, ref, err = run_semdiff(self.repo, "diff", "main")
+        self.assertEqual(rc, 0, err)
+        git(self.repo, "config", "diff.external", "/bin/false")
+        git(self.repo, "config", "color.diff", "always")
+        git(self.repo, "config", "color.ui", "always")
+        rc, out, err = run_semdiff(self.repo, "diff", "main")
+        self.assertEqual(rc, 0, err)
+        by_ref = {f["path"]: f["hunks"] for f in ref["files"]}
+        by_out = {f["path"]: f["hunks"] for f in out["files"]}
+        self.assertEqual(by_out, by_ref)
+        self.assertTrue(by_out["src/code.py"])
+        for hunks in by_out.values():
+            for h in hunks:
+                for line in h["lines"]:
+                    self.assertNotIn("\x1b", line)
+        rc, files, err = run_semdiff(self.repo, "files", "main")
+        self.assertEqual(rc, 0, err)
+
     # -- working-tree mode ---------------------------------------------------
 
     def test_working_tree_lists_modified_and_untracked(self):

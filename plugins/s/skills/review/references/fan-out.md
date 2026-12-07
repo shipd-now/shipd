@@ -1,7 +1,7 @@
 # Fan-out review
 
 The skill reads this file when the Agent tool is available, to run the review
-as an orchestrator that dispatches `review-finder` sub-agents by lens.
+as an orchestrator that dispatches `s:review-finder` sub-agents by lens.
 
 Where the Agent tool is unavailable, skip this file and run `## Workflow` in
 one context, as a single pass.
@@ -65,7 +65,7 @@ reads go in `could_not_verify`, never in a finding's `why`.
 
 ## The verify pass
 
-Spawn one more `review-finder` with the lens `verify`. Hand it the merged
+Spawn one more `s:review-finder` with the lens `verify`. Hand it the merged
 candidates and the endpoints. For each candidate it reads the cited lines and
 returns `{"id","state","reason"}`, where `state` is `confirmed` or `refuted`.
 

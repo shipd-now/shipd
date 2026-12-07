@@ -324,10 +324,15 @@ def resolve_endpoints(base, head, linear):
     }
 
 
+# Every `git diff` semdiff runs must ignore the user's diff config: an external
+# diff driver, textconv filters and forced colour would corrupt the hunks.
+GIT_DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color")
+
+
 def changed_paths(new_ref, diff_spec):
     """Files that differ across diff_spec. Untracked files are included only
     when reviewing the working tree (new_ref is None)."""
-    cmd = ["git", "diff", "--name-only"] + diff_spec + ["--"]
+    cmd = ["git", "diff", *GIT_DIFF_FLAGS, "--name-only"] + diff_spec + ["--"]
     tracked = run(cmd)
     if tracked.returncode != 0:
         die(f"git diff failed ({' '.join(diff_spec)}): {tracked.stderr.strip()}")
@@ -517,7 +522,7 @@ def _difft_entry(old, new, path, kind, diff_spec):
     # Boundaries and lines are git's; difftastic only drops a hunk in which
     # it marks no changed line (formatting-only).
     del_nums, add_nums = difft_changed_lines(chunks)
-    patch = run(["git", "diff", "-U3"] + diff_spec + ["--", path]).stdout
+    patch = run(["git", "diff", *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
     hunks = [h for h in _parse_unified_hunks(patch)
              if _hunk_marked(h, del_nums, add_nums)]
     entry = {
@@ -570,7 +575,7 @@ def _parse_unified_hunks(patch):
 def _has_content_change(diff_spec, path, ignore_ws):
     """True if `git diff` for one path shows any added/removed content line.
     With ignore_ws, whitespace-only differences are ignored (`git diff -w`)."""
-    cmd = ["git", "diff"]
+    cmd = ["git", "diff", *GIT_DIFF_FLAGS]
     if ignore_ws:
         cmd.append("-w")
     cmd += diff_spec + ["--", path]
@@ -609,7 +614,7 @@ def _text_entry(old, new, path, diff_spec, kind):
     # Modified: filter whitespace-only edits, then parse real hunks.
     if not _has_content_change(diff_spec, path, ignore_ws=True):
         return "skip", None, False
-    patch = run(["git", "diff", "-U3"] + diff_spec + ["--", path]).stdout
+    patch = run(["git", "diff", *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
     hunks = _parse_unified_hunks(patch)
     entry["hunks"] = hunks
     touch = _touches_declaration(hunks)
@@ -732,7 +737,8 @@ def _apply_budget(results, args, root):
     unlimited = args.max_bytes == 0
     budget = args.max_bytes
     exhausted = False
-    # A page always carries at least one hunk, even one over the budget.
+    # A page always carries at least one hunk or added file's content, even
+    # one over the budget.
     emitted = False
     for k in order:
         entry = results[k]
@@ -747,9 +753,11 @@ def _apply_budget(results, args, root):
         omitted = False
         if content is not None:
             cost = _json_len(content)
-            if unlimited or (not exhausted and cost <= budget):
+            if unlimited or not emitted or (not exhausted
+                                            and cost <= budget):
                 entry["content"] = content
                 budget -= cost
+                emitted = True
             else:
                 exhausted = True
                 omitted = True
@@ -880,7 +888,7 @@ def line_totals(new_ref, diff_spec):
     """(insertions, deletions) over the same endpoints `changed_paths` reads,
     from `git diff --numstat`. A binary file counts zero; in working-tree
     mode an untracked file counts its line count as insertions."""
-    r = run(["git", "diff", "--numstat"] + diff_spec + ["--"])
+    r = run(["git", "diff", *GIT_DIFF_FLAGS, "--numstat"] + diff_spec + ["--"])
     ins = dele = 0
     for line in r.stdout.splitlines():
         a, _, rest = line.partition("\t")
