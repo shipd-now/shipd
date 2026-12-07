@@ -416,7 +416,10 @@ def validate_payload(obj):
                         and isinstance(r.get("reason"), str)):
                     errors.append("refuted entry %d needs string id and "
                                   "reason" % n)
-    if findings is not None and isinstance(obj.get("verdict"), str):
+    if "verdict" in obj and obj.get("verdict") not in ("pass",
+                                                       "changes-requested"):
+        errors.append("verdict must be one of pass, changes-requested")
+    elif findings is not None and isinstance(obj.get("verdict"), str):
         # No diff is available here, so a finding outside the exempt
         # categories may sit wholly outside the hunks and not count (see
         # `already_there`). `pass` is contradicted only by what always
@@ -431,9 +434,6 @@ def validate_payload(obj):
         if obj["verdict"] != want:
             errors.append("verdict %r contradicts the findings (expected %r)"
                           % (obj["verdict"], want))
-    elif "verdict" in obj and obj.get("verdict") not in ("pass",
-                                                         "changes-requested"):
-        errors.append("verdict must be pass or changes-requested")
     return errors
 
 
@@ -462,8 +462,9 @@ def _what_tokens(f):
 
 def _same_finding(a, b):
     """Whether two findings are duplicates: they share a path and either
-    their ranges overlap or lie within 5 lines with one category, or their
-    ``what`` token sets have a Jaccard similarity of 0.6 or more."""
+    their ranges overlap or lie within 5 lines and their ``what`` token sets
+    have a Jaccard similarity of 0.3 or more, or that similarity is 0.6 or
+    more anywhere in the file. Category never decides alone."""
     ra = [r for r in map(_parse_location_range, a.get("locations") or [])
           if r[0] is not None]
     rb = [r for r in map(_parse_location_range, b.get("locations") or [])
@@ -471,13 +472,15 @@ def _same_finding(a, b):
     shared = [(x, y) for x in ra for y in rb if x[0] == y[0]]
     if not shared:
         return False
-    if a.get("category") == b.get("category"):
-        for x, y in shared:
-            if x[1] <= y[2] + 5 and y[1] <= x[2] + 5:
-                return True
     ta, tb = _what_tokens(a), _what_tokens(b)
     union = ta | tb
-    return bool(union) and len(ta & tb) / len(union) >= 0.6
+    if not union:
+        return False
+    jac = len(ta & tb) / len(union)
+    if jac >= 0.6:
+        return True
+    return jac >= 0.3 and any(x[1] <= y[2] + 5 and y[1] <= x[2] + 5
+                              for x, y in shared)
 
 
 def _merge_pair(a, b):

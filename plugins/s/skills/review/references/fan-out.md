@@ -79,7 +79,8 @@ and into the human report beside the could-not-verify list.
   the Write tool.
 - Run `review-gate merge <file>` as one bare command. It prints the
   deduplicated array: findings in one file merge when their ranges overlap or
-  lie within 5 lines in one category, or when their wording matches closely.
+  lie within 5 lines and their wording is similar, or when their wording
+  matches closely anywhere in the file.
   The merged finding keeps the higher severity and the longer `why`.
 - Union every finder's `could_not_verify` into the payload's
   `could_not_verify`, and carry the `spec_coverage` entries into its

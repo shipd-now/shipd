@@ -3941,6 +3941,12 @@ class ValidateJsonTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("verdict", out)
 
+    def test_unknown_verdict_reports_the_enum(self):
+        code, out = self._run(self._payload(verdict="bogus"))
+        self.assertEqual(code, 1)
+        self.assertIn("verdict must be one of pass, changes-requested", out)
+        self.assertNotIn("contradicts", out)
+
     def test_non_string_group(self):
         code, out = self._run(self._payload([_vfinding(group=3)]))
         self.assertEqual(code, 1)
@@ -4061,12 +4067,20 @@ class MergeFindingsTest(unittest.TestCase):
 
     def test_near_lines_same_category_merge_to_higher_severity(self):
         merged = review_gate.merge_findings([
-            _cand("f1", "a.py:10", "alpha beta", severity="low"),
-            _cand("f2", "a.py:13", "gamma delta", severity="medium")])
+            _cand("f1", "a.py:10", "loop bound skips the last item",
+                  severity="low"),
+            _cand("f2", "a.py:13", "the loop bound skips last item",
+                  severity="medium")])
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["severity"], "medium")
         self.assertEqual(set(merged[0]["locations"]),
                          {"a.py:10", "a.py:13"})
+
+    def test_distinct_defects_near_each_other_stay_two(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "x.py:10", "loop bound skips the last item"),
+            _cand("f2", "x.py:14", "user may be None before .name")])
+        self.assertEqual(len(merged), 2)
 
     def test_same_what_in_different_files_stays_two(self):
         merged = review_gate.merge_findings([
@@ -4090,8 +4104,9 @@ class MergeFindingsTest(unittest.TestCase):
 
     def test_longer_why_is_kept(self):
         merged = review_gate.merge_findings([
-            _cand("f1", "a.py:10", "x y", why="short"),
-            _cand("f2", "a.py:11", "p q", why="a much longer reason")])
+            _cand("f1", "a.py:10", "loop skips last item", why="short"),
+            _cand("f2", "a.py:11", "loop skips last item",
+                  why="a much longer reason")])
         self.assertEqual(merged[0]["why"], "a much longer reason")
 
     def test_merge_command_prints_compact_array(self):

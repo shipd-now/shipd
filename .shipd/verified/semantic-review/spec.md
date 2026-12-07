@@ -2768,15 +2768,22 @@ id: review-finding-merge
 
 `review-gate merge <path>` SHALL read a JSON array of findings and print the
 deduplicated array. Two findings SHALL merge when they share a path and
-either their line ranges overlap or lie within 5 lines with the same
-`category`, or their normalised `what` token sets have a Jaccard similarity
-of 0.6 or more. A merged finding SHALL keep the higher severity, the longer
+either their line ranges overlap or lie within 5 lines and their normalised
+`what` token sets have a Jaccard similarity of 0.3 or more, or those token
+sets have a Jaccard similarity of 0.6 or more anywhere in the file.
+`category` SHALL NOT decide a merge on its own. A merged finding SHALL keep the higher severity, the longer
 `why`, and the union of both location sets, primary first. Findings in
 different files SHALL never merge.
 
 #### Scenario: Near duplicates merge with the higher severity
-- **WHEN** two `bug` findings sit at `a.py:10` (low) and `a.py:13` (medium)
+- **WHEN** two `bug` findings with near-identical `what` text sit at
+  `a.py:10` (low) and `a.py:13` (medium)
 - **THEN** one finding remains, rated medium, naming both locations
+
+#### Scenario: Distinct defects near each other stay apart
+- **WHEN** a `bug` at `x.py:10` and a different `bug` at `x.py:14` have
+  dissimilar `what` texts
+- **THEN** both remain
 
 #### Scenario: Different files never merge
 - **WHEN** two findings carry identical `what` text at `a.py:10` and

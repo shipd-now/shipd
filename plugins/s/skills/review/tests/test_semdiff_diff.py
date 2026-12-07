@@ -561,6 +561,12 @@ class SizeAgainstGitDiffTest(unittest.TestCase):
             cwd=REPO_ROOT, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertLessEqual(len(r.stdout), len(raw))
+        full = subprocess.run(
+            [sys.executable, "-B", SCRIPT, "diff", "--max-bytes", "0",
+             pin + "~3", pin],
+            cwd=REPO_ROOT, capture_output=True)
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertLessEqual(len(full.stdout), 1.05 * len(raw))
 
 
 class OneSidedTokenChangeTest(unittest.TestCase):
