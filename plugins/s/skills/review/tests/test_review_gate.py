@@ -1323,6 +1323,24 @@ class CountedFindingsTest(unittest.TestCase):
             findings=[self._f("medium", "a.py:40", category="bug")]))
         self.assertEqual(gh.posted_status["state"], "success")
 
+    def test_range_overlapping_hunk_is_touched(self):
+        patch = ("@@ -8,3 +8,5 @@\n a\n+b\n+c\n+d\n e\n")
+        gh = FakeGh(files=[{"filename": "a.py", "patch": patch}])
+        review_gate.post("7", _review(
+            verdict="pass", findings=[self._f("high", "a.py:9-20",
+                                              category="bug")]),
+            gh, out=lambda _l: None)
+        self.assertEqual(gh.posted_status["state"], "failure")
+
+    def test_range_outside_every_hunk_is_already_there(self):
+        patch = ("@@ -8,3 +8,5 @@\n a\n+b\n+c\n+d\n e\n")
+        gh = FakeGh(files=[{"filename": "a.py", "patch": patch}])
+        review_gate.post("7", _review(
+            verdict="changes-requested",
+            findings=[self._f("high", "a.py:20-30", category="bug")]),
+            gh, out=lambda _l: None)
+        self.assertEqual(gh.posted_status["state"], "success")
+
     def test_medium_on_context_line_counts(self):
         gh, _, _ = self._post(_review(
             verdict="pass",

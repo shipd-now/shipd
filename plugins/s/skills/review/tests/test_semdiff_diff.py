@@ -171,6 +171,30 @@ class DiffTestCase(unittest.TestCase):
         rc, files, err = run_semdiff(self.repo, "files", "main")
         self.assertEqual(rc, 0, err)
 
+    def test_suppress_blank_empty_config_is_ignored(self):
+        """diff.suppressBlankEmpty drops the space on blank context lines."""
+        self._write("blank.py", "a = 1\n\nb = 2\n\nc = 3\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "blank base")
+        self._write("blank.py", "a = 1\n\nb = 2\n\nc = 4\n")
+        self._write("blank2.py", "x = 1\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "blank edit")
+        rc, ref, err = run_semdiff(self.repo, "diff", "HEAD~1", "HEAD")
+        self.assertEqual(rc, 0, err)
+        git(self.repo, "config", "diff.suppressBlankEmpty", "true")
+        rc, out, err = run_semdiff(self.repo, "diff", "HEAD~1", "HEAD")
+        self.assertEqual(rc, 0, err)
+        by_ref = {f["path"]: f["hunks"] for f in ref["files"]}
+        by_out = {f["path"]: f["hunks"] for f in out["files"]}
+        self.assertEqual(by_out, by_ref)
+        self.assertIn(" ", by_out["blank.py"][0]["lines"])
+
+    def test_empty_line_in_hunk_body_is_blank_context(self):
+        hunks = semdiff._parse_unified_hunks(
+            "@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n")
+        self.assertEqual(hunks[0]["lines"], [" a", " ", "-b", "+c"])
+
     # -- working-tree mode ---------------------------------------------------
 
     def test_working_tree_lists_modified_and_untracked(self):

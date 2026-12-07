@@ -94,6 +94,18 @@ class PagingTest(unittest.TestCase):
         _, out = self._diff("--max-bytes", "10000000")
         self.assertFalse(any(f.get("truncated") for f in out["files"]))
 
+    def test_file_not_in_diff_fails(self):
+        rc, out, err = raw_semdiff(self.repo, "diff", "HEAD~1", "HEAD",
+                                   "--file", "nope.py")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("nope.py", err)
+
+    def test_from_hunk_past_end_fails(self):
+        rc, out, err = raw_semdiff(self.repo, "diff", "HEAD~1", "HEAD",
+                                   "--file", "a.py", "--from-hunk", "999")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hunks_total", err)
+
     def test_file_from_hunk_pages(self):
         _, full = self._diff("--max-bytes", "10000000")
         full_a = [f for f in full["files"] if f["path"] == "a.py"][0]

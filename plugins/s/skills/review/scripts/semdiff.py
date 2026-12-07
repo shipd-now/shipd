@@ -327,12 +327,15 @@ def resolve_endpoints(base, head, linear):
 # Every `git diff` semdiff runs must ignore the user's diff config: an external
 # diff driver, textconv filters and forced colour would corrupt the hunks.
 GIT_DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color")
+# `diff.suppressBlankEmpty` strips the leading space from blank context lines,
+# so it is overridden before the `diff` subcommand on every call.
+GIT_DIFF_CMD = ("git", "-c", "diff.suppressBlankEmpty=false", "diff")
 
 
 def changed_paths(new_ref, diff_spec):
     """Files that differ across diff_spec. Untracked files are included only
     when reviewing the working tree (new_ref is None)."""
-    cmd = ["git", "diff", *GIT_DIFF_FLAGS, "--name-only"] + diff_spec + ["--"]
+    cmd = [*GIT_DIFF_CMD, *GIT_DIFF_FLAGS, "--name-only"] + diff_spec + ["--"]
     tracked = run(cmd)
     if tracked.returncode != 0:
         die(f"git diff failed ({' '.join(diff_spec)}): {tracked.stderr.strip()}")
@@ -522,7 +525,7 @@ def _difft_entry(old, new, path, kind, diff_spec):
     # Boundaries and lines are git's; difftastic only drops a hunk in which
     # it marks no changed line (formatting-only).
     del_nums, add_nums = difft_changed_lines(chunks)
-    patch = run(["git", "diff", *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
+    patch = run([*GIT_DIFF_CMD, *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
     hunks = [h for h in _parse_unified_hunks(patch)
              if _hunk_marked(h, del_nums, add_nums)]
     entry = {
@@ -556,7 +559,10 @@ def _parse_unified_hunks(patch):
     the `\\ No newline at end of file` marker."""
     hunks = []
     cur = None
-    for line in patch.split("\n"):
+    rows = patch.split("\n")
+    if rows and rows[-1] == "":
+        rows.pop()  # the newline that ends the patch
+    for line in rows:
         m = HUNK_HEADER_RE.match(line)
         if m:
             cur = {
@@ -567,6 +573,8 @@ def _parse_unified_hunks(patch):
                 "lines": [],
             }
             hunks.append(cur)
+        elif cur is not None and line == "":
+            cur["lines"].append(" ")  # blank context line, space stripped
         elif cur is not None and line[:1] in ("+", "-", " "):
             cur["lines"].append(line)
     return hunks
@@ -575,7 +583,7 @@ def _parse_unified_hunks(patch):
 def _has_content_change(diff_spec, path, ignore_ws):
     """True if `git diff` for one path shows any added/removed content line.
     With ignore_ws, whitespace-only differences are ignored (`git diff -w`)."""
-    cmd = ["git", "diff", *GIT_DIFF_FLAGS]
+    cmd = [*GIT_DIFF_CMD, *GIT_DIFF_FLAGS]
     if ignore_ws:
         cmd.append("-w")
     cmd += diff_spec + ["--", path]
@@ -614,7 +622,7 @@ def _text_entry(old, new, path, diff_spec, kind):
     # Modified: filter whitespace-only edits, then parse real hunks.
     if not _has_content_change(diff_spec, path, ignore_ws=True):
         return "skip", None, False
-    patch = run(["git", "diff", *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
+    patch = run([*GIT_DIFF_CMD, *GIT_DIFF_FLAGS, "-U3"] + diff_spec + ["--", path]).stdout
     hunks = _parse_unified_hunks(patch)
     entry["hunks"] = hunks
     touch = _touches_declaration(hunks)
@@ -729,7 +737,12 @@ def _apply_budget(results, args, root):
     `lines_deleted`, and `--file <path> --from-hunk N` pages back to it."""
     if args.file:
         results = [r for r in results if r["path"] == args.file]
+        if not results:
+            die(f"--file {args.file}: path is not in this diff.", code=2)
     start = args.from_hunk or 0
+    if args.file and start and start >= len(results[0]["hunks"]):
+        die(f"--from-hunk {start} is past the last hunk of {args.file} "
+            f"(hunks_total={len(results[0]['hunks'])}).", code=2)
     content_dir = _content_dir(root)
     order = sorted(range(len(results)), key=lambda k: (
         _cohort_rank(cohort_of(results[k]["path"], content_dir)),
@@ -888,7 +901,7 @@ def line_totals(new_ref, diff_spec):
     """(insertions, deletions) over the same endpoints `changed_paths` reads,
     from `git diff --numstat`. A binary file counts zero; in working-tree
     mode an untracked file counts its line count as insertions."""
-    r = run(["git", "diff", *GIT_DIFF_FLAGS, "--numstat"] + diff_spec + ["--"])
+    r = run([*GIT_DIFF_CMD, *GIT_DIFF_FLAGS, "--numstat"] + diff_spec + ["--"])
     ins = dele = 0
     for line in r.stdout.splitlines():
         a, _, rest = line.partition("\t")

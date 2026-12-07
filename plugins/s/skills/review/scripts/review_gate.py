@@ -303,16 +303,17 @@ def _split_findings(findings, commentable):
 
 # --- rendering --------------------------------------------------------------
 
-def _touched(path, line, files_by_name, commentable):
-    """True when ``path:line`` is code the pull request touched: the path is in
-    the PR's file list and either that file carries no readable patch (removed,
-    binary, too large) or ``line`` is a RIGHT-side added or context line inside
-    one of its hunks."""
+def _touched(path, start, end, files_by_name, commentable):
+    """True when ``path:start-end`` is code the pull request touched: the path
+    is in the PR's file list and either that file carries no readable patch
+    (removed, binary, too large) or ANY line from ``start`` to ``end`` is a
+    RIGHT-side added or context line inside one of its hunks."""
     if path not in files_by_name:
         return False
     if not (files_by_name[path].get("patch") or ""):
         return True
-    return line in commentable.get(path, set())
+    lines = commentable.get(path, set())
+    return any(start <= n <= end for n in lines)
 
 
 def already_there(f, files_by_name, commentable):
@@ -324,13 +325,14 @@ def already_there(f, files_by_name, commentable):
     if not isinstance(category, str) or not category \
             or category in EXEMPT_CATEGORIES:
         return False
-    locations = _parse_locations(f)
+    locations = f.get("locations") or []
     if not locations:
         return False
-    for path, line in locations:
-        if path is None or line is None:
+    for loc in locations:
+        path, start, end = _parse_location_range(loc)
+        if path is None:
             return False
-        if _touched(path, line, files_by_name, commentable):
+        if _touched(path, start, end, files_by_name, commentable):
             return False
     return True
 
