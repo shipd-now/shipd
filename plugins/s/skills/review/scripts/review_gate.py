@@ -349,9 +349,6 @@ def effective_verdict(counted, spec_coverage):
     return "pass"
 
 
-_LOCATION_RE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
-
-
 def validate_payload(obj):
     """Errors in a ``--json`` review payload, one string each; empty when it
     is valid. Checks the required keys, the severity and category enums, the
@@ -397,12 +394,12 @@ def validate_payload(obj):
                 continue
             paths = []
             for loc in locs:
-                m = _LOCATION_RE.match(loc) if isinstance(loc, str) else None
-                if not m or (m.group(3) and int(m.group(3)) < int(m.group(2))):
+                path, _start, _end = _parse_location_range(loc)
+                if path is None:
                     errors.append("%s: location %r is not path:LINE or "
                                   "path:START-END" % (fid, loc))
                 else:
-                    paths.append(m.group(1))
+                    paths.append(path)
             if len(set(paths)) > 1:
                 errors.append("%s: locations name more than one path (%s); "
                               "emit one finding per file"

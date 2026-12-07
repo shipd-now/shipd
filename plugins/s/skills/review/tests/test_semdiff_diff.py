@@ -386,15 +386,12 @@ class AddedFileContentTest(unittest.TestCase):
         self._assert_oversized_body_truncated()
 
 
-class SummarizeChunksLineNumberTest(unittest.TestCase):
+class ChangedLineNumberTest(unittest.TestCase):
     """A guard for the 0-based-to-1-based line number normalization in
-    `summarize_chunks` that never depends on a `difft` binary: it calls
-    `summarize_chunks` directly on a synthetic difft-shaped `chunks`
-    argument, so it always runs regardless of what else is installed."""
+    `difft_changed_lines` that never depends on a `difft` binary: it calls
+    the function directly on a synthetic difft-shaped `chunks` argument."""
 
     def test_line_number_normalized_to_one_based(self):
-        old_text = "".join(f"line{n}\n" for n in range(1, 11))
-        new_text = "".join(f"line{n}\n" for n in range(1, 10)) + "new text\n"
         chunks = [
             [
                 {
@@ -405,12 +402,7 @@ class SummarizeChunksLineNumberTest(unittest.TestCase):
                 },
             ],
         ]
-        hunks = semdiff.summarize_chunks(chunks, old_text, new_text)
-        self.assertEqual(len(hunks), 1)
-        self.assertEqual(hunks[0]["before"], [7, 4])
-        self.assertEqual(hunks[0]["after"], [7, 4])
-        self.assertEqual(hunks[0]["lines"][-2:], ["-line10", "+new text"])
-        self.assertEqual(_added_line_numbers(hunks), [10])
+        self.assertEqual(semdiff.difft_changed_lines(chunks), ({10}, {10}))
 
 
 GO_OLD = (
@@ -564,6 +556,69 @@ class OneSidedTokenChangeTest(unittest.TestCase):
             self.repo, "diff", "-U3", "HEAD", "--", "m.py").stdout)
         self.assertEqual(len(want), 2)
         self.assertEqual(entry["hunks"], want)
+
+
+class GitHunkConstructionTest(unittest.TestCase):
+    """Hunk boundaries and lines come from `git diff -U3` under difft too;
+    difftastic only filters formatting-only hunks."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="semdiff-githunks-")
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q",
+                        self.repo], check=True, capture_output=True)
+        git(self.repo, "config", "user.email", "t@example.com")
+        git(self.repo, "config", "user.name", "Test")
+        git(self.repo, "config", "commit.gpgsign", "false")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, rel, text):
+        with open(os.path.join(self.repo, rel), "w") as fh:
+            fh.write(text)
+
+    @unittest.skipUnless(HAVE_DIFFT, "difftastic not installed")
+    def test_blank_line_insert_then_edit_matches_git(self):
+        old = ["def a():", "    return 1", "", "def b(b):", "    x = 1"]
+        old += [f"    y{n} = {n}" for n in range(30)]
+        old += ["    return b + 1", "", "def c():", "    return 3"]
+        new = list(old)
+        new.insert(3, "")
+        new[new.index("    return b + 1")] = "    return b + 2"
+        self._write("m.py", "\n".join(old) + "\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "init")
+        self._write("m.py", "\n".join(new) + "\n")
+        rc, out, err = run_semdiff(self.repo, "diff", "HEAD")
+        self.assertEqual(rc, 0, err)
+        entry = {f["path"]: f for f in out["files"]}["m.py"]
+        self.assertEqual(entry["engine"], "difft")
+        want = semdiff._parse_unified_hunks(git(
+            self.repo, "diff", "-U3", "HEAD", "--", "m.py").stdout)
+        self.assertEqual(len(want), 2)
+        # The blank-line-only hunk is formatting noise and may be dropped;
+        # every hunk that is emitted is git's own, line-shifted starts and
+        # all, and the real edit's hunk survives.
+        self.assertTrue(entry["hunks"])
+        for hunk in entry["hunks"]:
+            self.assertIn(hunk, want)
+        self.assertIn("+    return b + 2",
+                      [l for h in entry["hunks"] for l in h["lines"]])
+
+    @unittest.skipUnless(HAVE_DIFFT, "difftastic not installed")
+    def test_reindent_only_emits_no_hunks(self):
+        old = "def f(x):\n    if x:\n        return 1\n    return 2\n"
+        new = "def f(x):\n  if x:\n    return 1\n  return 2\n"
+        self._write("m.py", old)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "init")
+        self._write("m.py", new)
+        rc, out, err = run_semdiff(self.repo, "diff", "HEAD")
+        self.assertEqual(rc, 0, err)
+        entry = {f["path"]: f for f in out["files"]}.get("m.py")
+        self.assertTrue(entry is None or entry["hunks"] == [], entry)
 
 
 class EmptyEndpointTest(unittest.TestCase):

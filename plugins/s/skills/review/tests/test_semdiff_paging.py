@@ -102,6 +102,23 @@ class PagingTest(unittest.TestCase):
         self.assertEqual([f["path"] for f in out["files"]], ["a.py"])
         self.assertEqual(out["files"][0]["hunks"][0], full_a["hunks"][1])
 
+    def test_oversized_first_hunk_still_emitted(self):
+        self._write("big.py", "".join(f"old {i}\n" for i in range(3000)))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "big")
+        self._write("big.py", "".join(f"new {i}\n" for i in range(3000)))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "big edit")
+        _, out = self._diff("--max-bytes", "2000", "--file", "big.py",
+                            "--from-hunk", "0")
+        entry = out["files"][0]
+        self.assertEqual(len(entry["hunks"]), 1)
+
+    def test_zero_max_bytes_disables_budget(self):
+        _, out = self._diff("--max-bytes", "0")
+        self.assertFalse(any(f.get("truncated") for f in out["files"]))
+        self.assertTrue(all(f["hunks"] for f in out["files"]))
+
     def test_summary_totals_in_files(self):
         self._write("a.py", body(0, True) + "x1\nx2\nx3\nx4\nx5\n")
         lines = body(0, True).split("\n")

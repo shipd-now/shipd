@@ -26,7 +26,9 @@ difftastic engine and the text engine SHALL emit this shape and numbering, so
 one file position carries one number whatever engine ran. Where the
 difftastic engine reports a 0-based line, the system SHALL normalize it
 before emission, and the signature-change estimate SHALL read the whole
-changed lines.
+changed lines. Hunk boundaries and lines SHALL come from `git diff -U3`
+under both engines; the difftastic engine SHALL only drop a hunk in which it
+marks no changed line.
 
 Where a file's `kind` is `added` and it carries no hunks, the entry SHALL
 additionally carry `content` — the file's body, one line per line, each
@@ -2616,7 +2618,8 @@ the `summary` in full. It SHALL then fill hunks file by file in cohort order
 until the budget runs out, and SHALL mark each remaining file
 `"truncated": true` with its `hunks_total`, `lines_added` and `lines_deleted`.
 `--file <path>` SHALL emit that one file's entry, and `--from-hunk N` SHALL
-start it at hunk N, under the same budget.
+start it at hunk N, under the same budget. A page SHALL carry at least one hunk even when that
+hunk alone exceeds the budget, and `--max-bytes 0` SHALL disable the budget.
 
 #### Scenario: Output is compact
 - **WHEN** `semdiff files HEAD~1 HEAD` runs

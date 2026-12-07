@@ -121,7 +121,8 @@ from this JSON. Each hunk is
 starts, counts that include context, and full source lines prefixed `-`, `+`
 or a space. The output keeps to a byte budget; a file that does not fit
 carries `"truncated":true`, so read it with `diff <base> [<head>] --file
-<path>` and page with `--from-hunk N`. Each file entry carries an `engine` field (`difft` = syntax-aware;
+<path>` and page with `--from-hunk N`. A page always carries at least one
+hunk, and `--max-bytes 0` disables the budget. Each file entry carries an `engine` field (`difft` = syntax-aware;
 `text` = the degradation engine); the summary carries `signature_changes`, a
 best-effort count you refine.
 

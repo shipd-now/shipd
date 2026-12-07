@@ -427,9 +427,6 @@ def is_whitespace_only(chunks):
     return saw_change
 
 
-HUNK_CONTEXT = 3
-
-
 def _text_lines(text):
     """Lines of `text` split on newline only, so each equals the matching
     line of `git show` byte for byte (`str.splitlines` also splits on `\\r`
@@ -440,70 +437,9 @@ def _text_lines(text):
     return lines
 
 
-def _hunks_from_changes(old_text, new_text, del_nums, add_nums):
-    """Hunks for the 1-based changed line numbers of each side.
-
-    Walks both texts in step: a deleted line, an added line, or a line both
-    sides share. Changes whose context would touch (a gap of at most
-    2 * HUNK_CONTEXT unchanged lines) share one hunk, each carrying up to
-    HUNK_CONTEXT context lines per side, as `git diff -U3` does."""
-    old = _text_lines(old_text)
-    new = _text_lines(new_text)
-    ops = []  # (prefix, text, old_no, new_no)
-    i = j = 1
-    while i <= len(old) or j <= len(new):
-        if i <= len(old) and i in del_nums:
-            ops.append(("-", old[i - 1], i, None))
-            i += 1
-        elif j <= len(new) and j in add_nums:
-            ops.append(("+", new[j - 1], None, j))
-            j += 1
-        elif i <= len(old) and j <= len(new):
-            ops.append((" ", new[j - 1], i, j))
-            i += 1
-            j += 1
-        else:
-            break
-    changed = [k for k, op in enumerate(ops) if op[0] != " "]
-    groups = []
-    for k in changed:
-        if groups and k - groups[-1][1] - 1 <= 2 * HUNK_CONTEXT:
-            groups[-1][1] = k
-        else:
-            groups.append([k, k])
-    hunks = []
-    for first, last in groups:
-        lo = max(0, first - HUNK_CONTEXT)
-        hi = min(len(ops), last + HUNK_CONTEXT + 1)
-        chunk = ops[lo:hi]
-        old_nos = [op[2] for op in chunk if op[2] is not None]
-        new_nos = [op[3] for op in chunk if op[3] is not None]
-        # An empty side starts where the other side's edit lands.
-        before_start = old_nos[0] if old_nos else _next_no(ops, lo, 2)
-        after_start = new_nos[0] if new_nos else _next_no(ops, lo, 3)
-        hunks.append({
-            "before": [before_start, len(old_nos)],
-            "after": [after_start, len(new_nos)],
-            "lines": [op[0] + op[1] for op in chunk],
-        })
-    return hunks
-
-
-def _next_no(ops, idx, col):
-    """The first line number in column `col` at or after `idx`, else 1."""
-    for op in ops[idx:]:
-        if op[col] is not None:
-            return op[col]
-    return 1
-
-
-def summarize_chunks(chunks, old_text, new_text):
-    """Hunks for a difftastic diff: whole source lines with context.
-
-    difftastic reports which lines on each side carry a change (0-based);
-    those are normalized to 1-based, matched back onto the endpoint texts,
-    and grouped into the same `{"before","after","lines"}` shape the text
-    engine emits."""
+def difft_changed_lines(chunks):
+    """The 1-based changed line numbers difftastic reports, as
+    `(deleted_on_lhs, added_on_rhs)` sets."""
     del_nums, add_nums = set(), set()
     for chunk in chunks:
         for line in chunk:
@@ -520,7 +456,15 @@ def summarize_chunks(chunks, old_text, new_text):
                     # difftastic reports a 0-based line_number; normalize to
                     # 1-based so both engines agree with `grep -n` truth.
                     nums.add(n + 1)
-    return _hunks_from_changes(old_text, new_text, del_nums, add_nums)
+    return del_nums, add_nums
+
+
+def _hunk_marked(hunk, del_nums, add_nums):
+    """True if difftastic marks a changed line inside the hunk's before or
+    after range."""
+    (bs, bc), (as_, ac) = hunk["before"], hunk["after"]
+    return (any(bs <= n < bs + bc for n in del_nums)
+            or any(as_ <= n < as_ + ac for n in add_nums))
 
 
 def difft_json(old_text, new_text, name):
@@ -550,7 +494,7 @@ def _touches_declaration(hunks):
                for h in hunks for line in h["lines"])
 
 
-def _difft_entry(old, new, path, kind):
+def _difft_entry(old, new, path, kind, diff_spec):
     """Build a diff entry for one file via difftastic.
 
     `old`/`new` are the endpoint texts (empty where the file is absent there),
@@ -570,7 +514,12 @@ def _difft_entry(old, new, path, kind):
     # adds/deletes carry no chunks but MUST still surface.
     if status == "changed" and is_whitespace_only(chunks):
         return "skip", None, False
-    hunks = summarize_chunks(chunks, old, new)
+    # Boundaries and lines are git's; difftastic only drops a hunk in which
+    # it marks no changed line (formatting-only).
+    del_nums, add_nums = difft_changed_lines(chunks)
+    patch = run(["git", "diff", "-U3"] + diff_spec + ["--", path]).stdout
+    hunks = [h for h in _parse_unified_hunks(patch)
+             if _hunk_marked(h, del_nums, add_nums)]
     entry = {
         "path": path,
         "language": obj.get("language") or _lang_for(path),
@@ -709,7 +658,8 @@ def cmd_diff(args):
 
         action, entry, touch = ("fallback", None, False)
         if difft_available:
-            action, entry, touch = _difft_entry(old, new, path, kind)
+            action, entry, touch = _difft_entry(old, new, path, kind,
+                                                diff_spec)
         if action in ("fallback",) or not difft_available:
             action, entry, touch = _text_entry(old, new, path, diff_spec, kind)
         if action == "skip":
@@ -779,8 +729,11 @@ def _apply_budget(results, args, root):
     order = sorted(range(len(results)), key=lambda k: (
         _cohort_rank(cohort_of(results[k]["path"], content_dir)),
         results[k]["path"]))
+    unlimited = args.max_bytes == 0
     budget = args.max_bytes
     exhausted = False
+    # A page always carries at least one hunk, even one over the budget.
+    emitted = False
     for k in order:
         entry = results[k]
         full = entry["hunks"]
@@ -794,7 +747,7 @@ def _apply_budget(results, args, root):
         omitted = False
         if content is not None:
             cost = _json_len(content)
-            if not exhausted and cost <= budget:
+            if unlimited or (not exhausted and cost <= budget):
                 entry["content"] = content
                 budget -= cost
             else:
@@ -802,11 +755,12 @@ def _apply_budget(results, args, root):
                 omitted = True
         for hunk in full[start:]:
             cost = _json_len(hunk) + 1
-            if exhausted or cost > budget:
+            if not unlimited and emitted and (exhausted or cost > budget):
                 exhausted = True
                 omitted = True
                 break
             entry["hunks"].append(hunk)
+            emitted = True
             budget -= cost
         if start:
             entry["from_hunk"] = start
@@ -1556,7 +1510,8 @@ def main():
     d.add_argument(
         "--max-bytes", type=int, default=DEFAULT_MAX_BYTES,
         help="byte budget for hunks and added-file content; the meta, files "
-             f"list and summary are always whole (default: {DEFAULT_MAX_BYTES})")
+             f"list and summary are always whole; 0 disables the budget "
+             f"(default: {DEFAULT_MAX_BYTES})")
     d.add_argument("--file", help="emit only this file's entry")
     d.add_argument(
         "--from-hunk", type=int, default=0,

@@ -3127,7 +3127,7 @@ class GateGroundingTest(GateScriptCase):
         self.cli_gate()
         args = self.recorded("engine")
         self.assertEqual(args, ["files", self.BASE, self.HEAD,
-                                "diff", self.BASE, self.HEAD])
+                                "diff", self.BASE, self.HEAD, "--max-bytes", "0"])
 
     def test_the_step_outputs_carry_the_outcome_and_the_count(self):
         self.cli_gate()
