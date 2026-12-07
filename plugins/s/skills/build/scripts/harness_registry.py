@@ -54,6 +54,8 @@ PLUGIN_PROVIDED = {"claude-code": "s@shipd"}
 #                placeholder — or, for the ``conventions-file`` dialect, a
 #                literal single-file path — or ``None`` for a harness with no
 #                per-repo files
+#   invoke       the pattern a user types to run a command, with a
+#                ``{command}`` placeholder
 #   user_dir     the user-global command location, or ``None``
 #   dialect      how a generated file carries its metadata: ``yaml``
 #                frontmatter, ``markdown-headers``, or a single
@@ -72,6 +74,7 @@ HARNESSES = (
     {
         "id": "claude-code",
         "name": "Claude Code",
+        "invoke": "/shipd:{command}",
         "repo_pattern": ".claude/commands/shipd/{command}.md",
         "user_dir": "~/.claude/commands/shipd/",
         "dialect": "yaml",
@@ -89,6 +92,7 @@ HARNESSES = (
     {
         "id": "cursor",
         "name": "Cursor",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".cursor/commands/shipd-{command}.md",
         "user_dir": "~/.cursor/commands/",
         "dialect": "yaml",
@@ -99,6 +103,7 @@ HARNESSES = (
     {
         "id": "github-copilot",
         "name": "GitHub Copilot",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".github/prompts/shipd-{command}.prompt.md",
         "user_dir": None,
         "dialect": "yaml",
@@ -109,6 +114,7 @@ HARNESSES = (
     {
         "id": "windsurf",
         "name": "Windsurf",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".windsurf/workflows/shipd-{command}.md",
         "user_dir": "~/.codeium/windsurf/global_workflows/",
         "dialect": "yaml",
@@ -119,6 +125,7 @@ HARNESSES = (
     {
         "id": "aider",
         "name": "Aider",
+        "invoke": "shipd-{command}",
         # A literal path, not a per-command pattern: the `conventions-file`
         # dialect writes one whole-harness file the user wires into
         # `.aider.conf.yml` with `read:`.
@@ -132,6 +139,7 @@ HARNESSES = (
     {
         "id": "codex",
         "name": "Codex",
+        "invoke": "/prompts:shipd-{command}",
         "repo_pattern": None,
         "user_dir": "~/.codex/prompts/",
         "dialect": "yaml",
@@ -142,6 +150,7 @@ HARNESSES = (
     {
         "id": "cline",
         "name": "Cline",
+        "invoke": "/shipd-{command}.md",
         "repo_pattern": ".clinerules/workflows/shipd-{command}.md",
         "user_dir": None,
         "dialect": "markdown-headers",
@@ -152,6 +161,7 @@ HARNESSES = (
     {
         "id": "roocode",
         "name": "Roo Code",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".roo/commands/shipd-{command}.md",
         "user_dir": None,
         "dialect": "markdown-headers",
@@ -162,6 +172,7 @@ HARNESSES = (
     {
         "id": "continue",
         "name": "Continue",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".continue/prompts/shipd-{command}.prompt",
         "user_dir": None,
         "dialect": "yaml",
@@ -172,6 +183,7 @@ HARNESSES = (
     {
         "id": "antigravity",
         "name": "Antigravity",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".agent/workflows/shipd-{command}.md",
         "user_dir": None,
         "dialect": "yaml",
@@ -182,6 +194,7 @@ HARNESSES = (
     {
         "id": "agy",
         "name": "Antigravity CLI",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".agents/skills/shipd-{command}/SKILL.md",
         "user_dir": "~/.gemini/config/skills/shipd-{command}/",
         "dialect": "yaml",
@@ -198,6 +211,7 @@ HARNESSES = (
     {
         "id": "devin",
         "name": "Devin",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".devin/workflows/shipd-{command}.md",
         "user_dir": None,
         "dialect": "yaml",
@@ -208,6 +222,7 @@ HARNESSES = (
     {
         "id": "oh-my-pi",
         "name": "oh-my-pi",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".omp/commands/shipd-{command}.md",
         "user_dir": None,
         "dialect": "yaml",
@@ -224,6 +239,7 @@ HARNESSES = (
     {
         "id": "opencode",
         "name": "OpenCode",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".opencode/commands/shipd-{command}.md",
         "user_dir": "~/.config/opencode/commands/",
         "dialect": "yaml",
@@ -240,6 +256,7 @@ HARNESSES = (
     {
         "id": "pi",
         "name": "Pi",
+        "invoke": "/shipd-{command}",
         "repo_pattern": ".pi/prompts/shipd-{command}.md",
         "user_dir": "~/.pi/agent/prompts/",
         "dialect": "yaml",
