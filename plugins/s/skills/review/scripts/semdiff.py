@@ -689,7 +689,7 @@ def cmd_diff(args):
     }
     results = _apply_budget(results, args, root)
     json.dump({**meta, "summary": summary, "files": results},
-              sys.stdout, separators=(",", ":"))
+              sys.stdout, separators=(",", ":"), ensure_ascii=False)
     print()
     return 0
 
@@ -710,7 +710,7 @@ def _cohort_rank(cohort):
 
 
 def _json_len(obj):
-    return len(json.dumps(obj, separators=(",", ":")).encode("utf-8"))
+    return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
 def _hunk_line_counts(hunks):
@@ -922,7 +922,7 @@ def cmd_files(args):
                "cohorts": len(ordered),
                "insertions": insertions, "deletions": deletions}
     json.dump({**meta, "summary": summary, "cohorts": ordered},
-              sys.stdout, separators=(",", ":"))
+              sys.stdout, separators=(",", ":"), ensure_ascii=False)
     print()
     return 0
 
@@ -1242,7 +1242,7 @@ def cmd_lint(args):
 
     summary = {"findings": total_findings, **counts}
     json.dump({**meta, "linters": entries, "summary": summary},
-              sys.stdout, separators=(",", ":"))
+              sys.stdout, separators=(",", ":"), ensure_ascii=False)
     print()
     return 0
 
@@ -1341,7 +1341,7 @@ def cmd_context(args):
         die("search failed: %s" % exc)
 
     json.dump({"symbol": args.symbol, "note": CONTEXT_NOTE, "matches": matches},
-              sys.stdout, separators=(",", ":"))
+              sys.stdout, separators=(",", ":"), ensure_ascii=False)
     print()
     return 0
 
@@ -1487,7 +1487,7 @@ def cmd_change(args):
         "tasks": tasks,
         "lint": lint,
         "impact_files": _impact_files(plan_text),
-    }, sys.stdout, separators=(",", ":"))
+    }, sys.stdout, separators=(",", ":"), ensure_ascii=False)
     print()
     return 0
 
@@ -1509,6 +1509,7 @@ def _add_endpoint_args(sub, with_head=True):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog=PROG, description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
 

@@ -521,16 +521,19 @@ class SizeAgainstGitDiffTest(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_DIFFT, "difftastic not installed")
     def test_output_no_larger_than_git_diff(self):
-        count = subprocess.run(
-            ["git", "-C", REPO_ROOT, "rev-list", "--count", "HEAD"],
-            capture_output=True, text=True)
-        if count.returncode != 0 or int(count.stdout.strip() or 0) < 4:
-            self.skipTest("fewer than 4 commits")
+        pin = "3c0e57bcbfa28d66932ee702f4b7610a6e9f2db8"
+        for rev in (pin, pin + "~3"):
+            have = subprocess.run(
+                ["git", "-C", REPO_ROOT, "cat-file", "-e", rev + "^{commit}"],
+                capture_output=True)
+            if have.returncode != 0:
+                self.skipTest("pinned commit range not in this clone")
         raw = subprocess.run(
-            ["git", "-C", REPO_ROOT, "diff", "-U3", "HEAD~3...HEAD"],
+            ["git", "-C", REPO_ROOT, "diff", "--no-ext-diff", "--no-textconv",
+             "--no-color", "-U3", f"{pin}~3...{pin}"],
             capture_output=True).stdout
         r = subprocess.run(
-            [sys.executable, "-B", SCRIPT, "diff", "HEAD~3", "HEAD"],
+            [sys.executable, "-B", SCRIPT, "diff", pin + "~3", pin],
             cwd=REPO_ROOT, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertLessEqual(len(r.stdout), len(raw))
