@@ -356,6 +356,7 @@ def render_agent(entry, role, base_dir=None):
     if entry["agent"] is None:
         return None
     description, body = agent_source(role, base_dir)
+    description = localize(description, entry["invoke"], base_dir)
     body = localize(body, entry["invoke"], base_dir)
     return "%s%s\n\n%s" % (_agent_head(entry, role, description), MARKER, body)
 

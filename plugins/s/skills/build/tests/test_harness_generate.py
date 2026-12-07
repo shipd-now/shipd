@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.normpath(os.path.join(HERE, "..", "scripts"))
@@ -428,6 +429,14 @@ class AgentRenderingTest(unittest.TestCase):
                               text)
                 self.assertTrue(text.rstrip("\n").endswith(
                     hg.localize(plugin_body, "/shipd:{command}")))
+
+    def test_agent_description_mentions_are_localized(self):
+        source = ("Hands off to /s:build when done.", "Then run /s:review.")
+        with mock.patch.object(hg, "agent_source", return_value=source):
+            text = hg.render_agent(hr.get("opencode"), "sub-agent")
+        head = text.split("---")[1]
+        self.assertIn("/shipd-build", head)
+        self.assertIsNone(re.search(r"/s:[a-z]", text))
 
     def test_agent_surface_paths(self):
         claude = hr.get("claude-code")
