@@ -229,10 +229,11 @@ one finding per file and give them one shared `group` id.
   wrong behaviour you cannot fully confirm.
 - **low** — a real but minor defect: swallowed errors, resource leaks on rare paths,
   dead or duplicated code, unread variables, unstable ids, or blocking calls in async
-  contexts. A `maintainability` or `documentation` finding is low, and only where it
-  names the convention the change breaks (a nearby identifier casing, a documented
-  rule, a CHANGELOG claim the code does not deliver); style with no named convention
-  is never a finding.
+  contexts. A `maintainability` finding is low, and only where it names the
+  convention the change breaks (a nearby identifier casing, a documented rule); style
+  with no named convention is never a finding. A doc comment, README or CHANGELOG
+  line that contradicts the code is a `documentation` finding, rated low, or medium
+  where it misleads an API consumer.
 - **Impact floor.** That low list names *kinds* of defect, not severities. Rate every
   finding by what it does, not which kind it resembles: data loss, data corruption, a
   security exposure, or a broken guarantee is `medium` or `high` even when it arrives

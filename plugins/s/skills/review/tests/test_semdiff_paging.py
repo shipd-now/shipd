@@ -155,5 +155,30 @@ class PagingTest(unittest.TestCase):
         self.assertEqual(summary["deletions"], 2)
 
 
+    def _untracked_from_subdir(self):
+        os.makedirs(os.path.join(self.repo, "sub"))
+        self._write("root_new.txt", "one\ntwo\nthree\n")
+        return os.path.join(self.repo, "sub")
+
+    def test_untracked_root_file_counted_from_subdirectory(self):
+        sub = self._untracked_from_subdir()
+        rc, out, err = raw_semdiff(sub, "files", "HEAD")
+        self.assertEqual(rc, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["summary"]["insertions"], 3)
+        self.assertIn("root_new.txt", data["cohorts"]["root"])
+
+    def test_changed_paths_lists_root_relative_from_subdirectory(self):
+        sub = self._untracked_from_subdir()
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        import semdiff
+        old = os.getcwd()
+        try:
+            os.chdir(sub)
+            self.assertIn("root_new.txt", semdiff.changed_paths(None, ["HEAD"]))
+        finally:
+            os.chdir(old)
+
+
 if __name__ == "__main__":
     unittest.main()

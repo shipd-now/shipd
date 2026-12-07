@@ -1187,6 +1187,29 @@ class ImpactFloorNamesInstancesTest(unittest.TestCase):
                         "instance %r beside it" % (path, fragment))
 
 
+class MinorFindingsRubricTest(unittest.TestCase):
+    """minor-findings.md states the impact floor beside its low rubric, and
+    the documentation rule matches the spec: low, or medium for an API
+    consumer."""
+
+    MINOR = os.path.join(REFERENCES_DIR, "minor-findings.md")
+
+    def test_minor_findings_states_floor_and_instances(self):
+        flat = re.sub(r"\s+", " ", _read(self.MINOR)).lower()
+        for fragment in ("impact floor", "hides a failure",
+                         "drops the record", "loses the only copy"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, flat)
+
+    def test_minor_findings_does_not_say_documentation_always_low(self):
+        flat = re.sub(r"\s+", " ", _read(self.MINOR)).lower()
+        self.assertNotIn("is `low` and never blocks", flat)
+
+    def test_skill_documentation_rule_allows_medium_for_api_consumer(self):
+        flat = re.sub(r"\s+", " ", _read(SKILL_MD)).lower()
+        self.assertIn("misleads an api consumer", flat)
+
+
 class ImpactFloorParityTest(unittest.TestCase):
     """All three rubric surfaces carrying the low bullet also carry its
     impact floor.

@@ -341,7 +341,8 @@ def changed_paths(new_ref, diff_spec):
         die(f"git diff failed ({' '.join(diff_spec)}): {tracked.stderr.strip()}")
     paths = [p for p in tracked.stdout.splitlines() if p]
     if new_ref is None:
-        untracked = run(["git", "ls-files", "--others", "--exclude-standard"])
+        untracked = run(["git", "ls-files", "--others", "--exclude-standard"],
+                        cwd=repo_root())
         paths += [p for p in untracked.stdout.splitlines() if p]
     seen, out = set(), []
     for p in paths:
@@ -909,7 +910,8 @@ def line_totals(new_ref, diff_spec):
         ins += int(a) if a.isdigit() else 0
         dele += int(d) if d.isdigit() else 0
     if new_ref is None:
-        untracked = run(["git", "ls-files", "--others", "--exclude-standard"])
+        untracked = run(["git", "ls-files", "--others", "--exclude-standard"],
+                        cwd=repo_root())
         root = repo_root()
         for path in untracked.stdout.splitlines():
             text = _read_text(os.path.join(root, path))

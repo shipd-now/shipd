@@ -94,21 +94,21 @@ never edits the repository.
       consumer, or an unmet spec scenario;
     - **medium** — an unhandled edge case, a caller at genuine risk, or a
       likely-wrong behaviour you cannot fully confirm;
-    - **low** — a real but minor defect: a swallowed error, a resource/file
-      leak on a rare path, dead or duplicated code, an unread field, an
-      unstable identity (e.g. an index-based list key), or a blocking call in
-      an async context. `maintainability`/`documentation` need a named convention.
-    That low list names *kinds* of defect, not severities. Rate every finding by
-    what it does, not which kind it resembles: data loss, data corruption, a
-    security exposure, or a broken guarantee is medium or high even when it
-    arrives as one of those kinds — a swallowed error that loses a file is not
-    low. Concrete instances: a success response that hides a failure, an empty
-    result returned as if real while a count or flag says otherwise; a cleanup
-    path that drops the record and leaves the data, or the reverse; and an
-    error path that loses the only copy. A secret or credential exposure
-    finding, or an authorization boundary
-    reached without a scope check, is always **high** regardless of your
-    confidence.
+    - **low** — a real but minor defect: a swallowed error, a resource/file leak
+      on a rare path, dead or duplicated code, an unread field, an unstable
+      identity (e.g. an index-based list key), or a blocking call in an async
+      context. `maintainability` needs a named convention; a doc line that
+      contradicts the code is `documentation`, low, or medium where it misleads
+      an API consumer.
+    That low list names *kinds* of defect, not severities. Rate every finding by what
+    it does, not which kind it resembles: data loss, data corruption, a security
+    exposure, or a broken guarantee is medium or high even when it arrives as one of
+    those kinds — a swallowed error that loses a file is not low. Concrete instances:
+    a success response that hides a failure, an empty result returned as if real while
+    a count or flag says otherwise; a cleanup path that drops the record and leaves
+    the data, or the reverse; and an error path that loses the only copy. A secret or
+    credential exposure finding, or an authorization boundary reached without a scope
+    check, is always **high** regardless of your confidence.
     Open with an effort score of 1–5 justified by the counts, then the verdict:
     **Fix required** when any finding is high or medium, **Ship it** otherwise.
     When you are unsure between two levels, state the doubt rather than
