@@ -128,6 +128,15 @@ BLOCKING_SEVERITIES = ("high", "medium")
 EXEMPT_CATEGORIES = ("untouched-caller", "spec-coverage", "contract",
                      "test-coverage")
 
+# The finding categories a payload may carry — the single owner of the enum;
+# `references/json-output.md` lists the same set and a test pins the two.
+CATEGORIES = (
+    "bug", "contract", "edge-case", "untouched-caller", "spec-coverage",
+    "test-coverage", "security", "performance", "stability",
+    "data-integrity", "description-drift", "documentation",
+    "maintainability",
+)
+
 # The scopes `autoreply` acts under, and the canonical reply each posts. `all`
 # is absent by design: it means per-finding judgement, which is the skill's job.
 AUTOREPLY_DISPOSITIONS = ("high-only", "none")
@@ -232,16 +241,29 @@ def commentable_lines(patch):
     return lines
 
 
+_RANGE_RE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
+
+
+def _parse_location_range(location):
+    """Split a ``path:LINE`` or ``path:START-END`` finding location into
+    ``(path, start, end)``, ``start == end`` for a single line, or
+    ``(None, None, None)`` when it is not an anchorable reference."""
+    match = _RANGE_RE.match(location) if isinstance(location, str) else None
+    if not match:
+        return None, None, None
+    start = int(match.group(2))
+    end = int(match.group(3)) if match.group(3) else start
+    if end < start:
+        return None, None, None
+    return match.group(1), start, end
+
+
 def _parse_location(location):
-    """Split a ``path:LINE`` finding location into ``(path, line)`` or
-    ``(None, None)`` when it is not an anchorable single-line reference."""
-    if not location or ":" not in location:
-        return None, None
-    path, _, tail = location.rpartition(":")
-    try:
-        return path, int(tail)
-    except ValueError:
-        return None, None
+    """Split a finding location into ``(path, line)`` or ``(None, None)``
+    when it is not anchorable. A ``path:START-END`` range anchors on its END
+    line; :func:`_parse_location_range` also yields the start."""
+    path, _start, end = _parse_location_range(location)
+    return path, end
 
 
 def _parse_locations(f):
@@ -281,16 +303,17 @@ def _split_findings(findings, commentable):
 
 # --- rendering --------------------------------------------------------------
 
-def _touched(path, line, files_by_name, commentable):
-    """True when ``path:line`` is code the pull request touched: the path is in
-    the PR's file list and either that file carries no readable patch (removed,
-    binary, too large) or ``line`` is a RIGHT-side added or context line inside
-    one of its hunks."""
+def _touched(path, start, end, files_by_name, commentable):
+    """True when ``path:start-end`` is code the pull request touched: the path
+    is in the PR's file list and either that file carries no readable patch
+    (removed, binary, too large) or ANY line from ``start`` to ``end`` is a
+    RIGHT-side added or context line inside one of its hunks."""
     if path not in files_by_name:
         return False
     if not (files_by_name[path].get("patch") or ""):
         return True
-    return line in commentable.get(path, set())
+    lines = commentable.get(path, set())
+    return any(start <= n <= end for n in lines)
 
 
 def already_there(f, files_by_name, commentable):
@@ -302,13 +325,14 @@ def already_there(f, files_by_name, commentable):
     if not isinstance(category, str) or not category \
             or category in EXEMPT_CATEGORIES:
         return False
-    locations = _parse_locations(f)
+    locations = f.get("locations") or []
     if not locations:
         return False
-    for path, line in locations:
-        if path is None or line is None:
+    for loc in locations:
+        path, start, end = _parse_location_range(loc)
+        if path is None:
             return False
-        if _touched(path, line, files_by_name, commentable):
+        if _touched(path, start, end, files_by_name, commentable):
             return False
     return True
 
@@ -325,6 +349,183 @@ def effective_verdict(counted, spec_coverage):
         if isinstance(entry, dict) and entry.get("state") == "unmet":
             return "changes-requested"
     return "pass"
+
+
+def validate_payload(obj):
+    """Errors in a ``--json`` review payload, one string each; empty when it
+    is valid. Checks the required keys, the severity and category enums, the
+    verdict recomputed with :func:`effective_verdict`, one path per finding
+    (``path:LINE`` or ``path:START-END``), an optional string ``group`` and an
+    optional ``refuted`` array."""
+    if not isinstance(obj, dict):
+        return ["payload is not a JSON object"]
+    errors = []
+    for key in ("verdict", "findings", "endpoints"):
+        if key not in obj:
+            errors.append("missing required key %r" % key)
+    findings = obj.get("findings")
+    if "findings" in obj and not isinstance(findings, list):
+        errors.append("findings is not an array")
+        findings = None
+    if "endpoints" in obj and not isinstance(obj["endpoints"], dict):
+        errors.append("endpoints is not an object")
+    counted = []
+    for n, f in enumerate(findings or [], start=1):
+        if not isinstance(f, dict):
+            errors.append("finding %d is not an object" % n)
+            continue
+        counted.append(f)
+        fid = f.get("id") if isinstance(f.get("id"), str) and f.get("id") \
+            else "finding %d" % n
+        for key in ("id", "severity", "category", "locations", "what", "why",
+                    "fix"):
+            if key not in f:
+                errors.append("%s: missing %r" % (fid, key))
+        if "severity" in f and f["severity"] not in _SEV_LABEL:
+            errors.append("%s: severity %r is not high, medium or low"
+                          % (fid, f["severity"]))
+        if "category" in f and f["category"] not in CATEGORIES:
+            errors.append("%s: category %r is not one of %s"
+                          % (fid, f["category"], ", ".join(CATEGORIES)))
+        if "group" in f and not isinstance(f["group"], str):
+            errors.append("%s: group must be a string" % fid)
+        if "locations" in f:
+            locs = f["locations"]
+            if not isinstance(locs, list) or not locs:
+                errors.append("%s: locations must be a non-empty array" % fid)
+                continue
+            paths = []
+            for loc in locs:
+                path, _start, _end = _parse_location_range(loc)
+                if path is None:
+                    errors.append("%s: location %r is not path:LINE or "
+                                  "path:START-END" % (fid, loc))
+                else:
+                    paths.append(path)
+            if len(set(paths)) > 1:
+                errors.append("%s: locations name more than one path (%s); "
+                              "emit one finding per file"
+                              % (fid, ", ".join(sorted(set(paths)))))
+    if "refuted" in obj:
+        refuted = obj["refuted"]
+        if not isinstance(refuted, list):
+            errors.append("refuted is not an array")
+        else:
+            for n, r in enumerate(refuted, start=1):
+                if not (isinstance(r, dict) and isinstance(r.get("id"), str)
+                        and isinstance(r.get("reason"), str)):
+                    errors.append("refuted entry %d needs string id and "
+                                  "reason" % n)
+    if "verdict" in obj and obj.get("verdict") not in ("pass",
+                                                       "changes-requested"):
+        errors.append("verdict must be one of pass, changes-requested")
+    elif findings is not None and isinstance(obj.get("verdict"), str):
+        # No diff is available here, so a finding outside the exempt
+        # categories may sit wholly outside the hunks and not count (see
+        # `already_there`). `pass` is contradicted only by what always
+        # counts; `changes-requested` needs something that could count.
+        spec = obj.get("spec_coverage")
+        if obj["verdict"] == "pass":
+            always = [f for f in counted
+                      if f.get("category") in EXEMPT_CATEGORIES]
+            want = effective_verdict(always, spec)
+        else:
+            want = effective_verdict(counted, spec)
+        if obj["verdict"] != want:
+            errors.append("verdict %r contradicts the findings (expected %r)"
+                          % (obj["verdict"], want))
+    return errors
+
+
+def _cmd_validate_json(args, gh):
+    try:
+        with open(args.path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+    except OSError as exc:
+        print("cannot read %s: %s" % (args.path, exc))
+        return 1
+    except ValueError as exc:
+        print("parse error: %s" % exc)
+        return 1
+    errors = validate_payload(obj)
+    print("\n".join(errors) if errors else "OK")
+    return 1 if errors else 0
+
+
+_SEV_RANK = {"low": 0, "medium": 1, "high": 2}
+_WORD_RE = re.compile(r"[a-z0-9_]+")
+
+
+def _what_tokens(f):
+    return set(_WORD_RE.findall(str(f.get("what", "")).lower()))
+
+
+def _same_finding(a, b):
+    """Whether two findings are duplicates: they share a path and either
+    their ranges overlap or lie within 5 lines and their ``what`` token sets
+    have a Jaccard similarity of 0.3 or more, or that similarity is 0.6 or
+    more anywhere in the file. Category never decides alone."""
+    ra = [r for r in map(_parse_location_range, a.get("locations") or [])
+          if r[0] is not None]
+    rb = [r for r in map(_parse_location_range, b.get("locations") or [])
+          if r[0] is not None]
+    shared = [(x, y) for x in ra for y in rb if x[0] == y[0]]
+    if not shared:
+        return False
+    ta, tb = _what_tokens(a), _what_tokens(b)
+    union = ta | tb
+    if not union:
+        return False
+    jac = len(ta & tb) / len(union)
+    if jac >= 0.6:
+        return True
+    return jac >= 0.3 and any(x[1] <= y[2] + 5 and y[1] <= x[2] + 5
+                              for x, y in shared)
+
+
+def _merge_pair(a, b):
+    top, other = (b, a) if (_SEV_RANK.get(b.get("severity"), 0)
+                            > _SEV_RANK.get(a.get("severity"), 0)) else (a, b)
+    merged = dict(top)
+    if len(str(other.get("why", ""))) > len(str(top.get("why", ""))):
+        merged["why"] = other["why"]
+    locations = list(top.get("locations") or [])
+    for loc in other.get("locations") or []:
+        if loc not in locations:
+            locations.append(loc)
+    merged["locations"] = locations
+    return merged
+
+
+def merge_findings(findings):
+    """Deduplicate ``findings``, keeping the order of first appearance. A
+    merged finding keeps the higher severity, the longer ``why`` and the union
+    of both location sets, primary first; findings in different files never
+    merge."""
+    out = []
+    for f in findings:
+        for i, kept in enumerate(out):
+            if _same_finding(kept, f):
+                out[i] = _merge_pair(kept, f)
+                break
+        else:
+            out.append(dict(f))
+    changed = len(out) != len(findings)
+    return merge_findings(out) if changed and len(out) > 1 and any(
+        _same_finding(out[i], out[j]) for i in range(len(out))
+        for j in range(i + 1, len(out))) else out
+
+
+def _cmd_merge(args, gh):
+    try:
+        with open(args.path, encoding="utf-8") as fh:
+            findings = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ReviewGateError("cannot read %s: %s" % (args.path, exc))
+    if not isinstance(findings, list):
+        raise ReviewGateError("%s is not a JSON array" % args.path)
+    print(json.dumps(merge_findings(findings), separators=(",", ":")))
+    return 0
 
 
 def status_state(verdict, findings=None, disposition="all"):
@@ -496,6 +697,31 @@ def earlier_reviews(previous):
     return entries
 
 
+def _numbered_rows(findings):
+    """``(label, finding)`` rows for the summary table. Findings sharing a
+    non-empty ``group`` string sit on consecutive rows under one number with
+    letters (``3a``, ``3b``), at the position of the group's first member; a
+    finding with no group, or alone in its group, carries a plain number."""
+    members = {}
+    for f in findings:
+        g = f.get("group")
+        if isinstance(g, str) and g:
+            members.setdefault(g, []).append(f)
+    rows, placed, number = [], set(), 0
+    for f in findings:
+        if id(f) in placed:
+            continue
+        g = f.get("group")
+        group = members.get(g, [f]) if isinstance(g, str) and g else [f]
+        number += 1
+        for k, member in enumerate(group):
+            placed.add(id(member))
+            label = ("%d%s" % (number, chr(ord("a") + k) if k < 26 else k)
+                     if len(group) > 1 else str(number))
+            rows.append((label, member))
+    return rows
+
+
 def render_summary(review, unanchored, disposition="all", model=None,
                    files=None, fast_pass_outcome=None, room=None,
                    head=None, earlier=None):
@@ -537,13 +763,13 @@ def render_summary(review, unanchored, disposition="all", model=None,
     if findings:
         out.append("| # | rating | details |")
         out.append("| --- | --- | --- |")
-        for i, f in enumerate(findings, 1):
+        for label, f in _numbered_rows(findings):
             sev = f.get("severity", "low")
             rating = "%s %s" % (_SEV_DOT.get(sev, ""), _SEV_LABEL.get(sev, sev))
             detail = _detail_cell(f)
             if f.get("already_there"):
                 detail += " (already there)"
-            out.append("| %d | %s | %s |" % (i, rating.strip(), detail))
+            out.append("| %s | %s | %s |" % (label, rating.strip(), detail))
     else:
         out.append(NO_PROBLEMS)
     def bullets(group):
@@ -655,14 +881,15 @@ def _finding_hash(path, what, index=0):
     """The finding identity `_inline_body` embeds and `prior` matches against:
     the first twelve hex characters of the SHA-256 of ``path``, a newline,
     ``what`` lowercased with whitespace runs collapsed to a single space, and
-    optionally an ``index`` when the finding declares more than one location.
+    optionally an ``index``. Every marker the poster renders is index-free:
+    one finding is one identity and one disposition, whatever its locations.
+    The index is legacy — only `finding_identities` computes it, so a thread
+    an earlier gate posted per location keeps matching.
 
     A line number is deliberately excluded — a finding's line moves as the
     diff around it changes, so an anchor-based identity would miss the
-    recurrence it exists to catch. The index is included only when there are
-    multiple locations, so a single-location finding's hash is byte-identical
-    to today's. Each site of a multi-location finding gets its own identity
-    via the index, so each is dispositioned independently."""
+    recurrence it exists to catch. A non-zero ``index`` adds one more digest
+    input; index 0 is byte-identical to the index-free hash."""
     normalized = " ".join((what or "").lower().split())
     # Only include index in the digest when it's non-zero (multi-location case)
     if index > 0:
@@ -733,20 +960,26 @@ def _suggestion(f, commentable=None):
     return start, end, lines
 
 
+# The highest per-location index the earlier identity scheme could carry.
+LEGACY_INDEX_MAX = 15
+
+
 def finding_identities(f):
-    """Every identity the per-location scheme gave ``f``, in location order:
-    ``_finding_hash(path_i, what, i)`` (index only when ``f`` declares more
-    than one location) for each location whose path parses. `prior --from`
-    matches a thread to a finding by any of them, so threads posted per
-    location by an earlier gate still map to their finding."""
-    locations = f.get("locations") or []
-    out = []
-    for i, loc in enumerate(locations):
+    """Every identity ``f`` may carry on a thread, so `prior --from` maps a
+    thread to its finding across scheme changes: per distinct path, in
+    location order, the index-free hash this gate renders now, then the
+    legacy per-location hashes ``_finding_hash(path, what, i)`` for i in
+    1..15. A finding once posted at ``a.py:3`` and ``b.py:9`` and since split
+    by file therefore still finds both of its threads."""
+    out, seen = [], set()
+    for loc in f.get("locations") or []:
         path, _line = _parse_location(loc)
-        if path is None:
+        if path is None or path in seen:
             continue
-        out.append(_finding_hash(path, f.get("what"),
-                                 i if len(locations) > 1 else 0))
+        seen.add(path)
+        out.append(_finding_hash(path, f.get("what")))
+        out += [_finding_hash(path, f.get("what"), i)
+                for i in range(1, LEGACY_INDEX_MAX + 1)]
     return out
 
 
@@ -763,12 +996,11 @@ def _inline_body(f, suggestion=None, location_index=0, room=None):
     marker, so `parse_severity`'s lstripped-start match stays untouched. The
     hash comes from `_finding_hash` against the finding's location path (the
     line dropped, so a moved line still matches), its `what` text, and
-    optionally the location index when the finding declares multiple locations.
+    nothing else: locations in one file share one identity, the unit of
+    disposition.
 
-    When a finding has multiple locations, this one comment names every other
-    site on an "Also recurs at:" line and carries its anchored site's
-    per-location identity (the index is hashed only for a multi-location
-    finding).
+    When a finding has multiple locations (all in one file), this one comment
+    names every other site on an "Also recurs at:" line.
 
     Given a ``room``, one PR-room Message line (``_room_finding_line``) opens
     an ``input-required`` task for this site, placed before the blank line
@@ -802,10 +1034,7 @@ def _inline_body(f, suggestion=None, location_index=0, room=None):
         parts.append("")
         parts.append("Also recurs at: " + ", ".join(other_locations))
 
-    # Count total locations for the hash
-    num_locations = len(locations) if locations else 1
-    digest = _finding_hash(path, f.get("what"),
-                           index=location_index if num_locations > 1 else 0)
+    digest = _finding_hash(path, f.get("what"))
     if room:
         parts += ["", _room_finding_line(room, f, path, line, digest)]
     parts += ["", "<!-- shipd-finding %s -->" % digest]
@@ -1035,6 +1264,19 @@ def _review_comment(f, path, line, commentable=None, location_index=0,
                                     room=room)}
     if suggestion is None:
         comment["line"] = line
+        locations = f.get("locations") or []
+        if location_index < len(locations):
+            _p, loc_start, _end = _parse_location_range(
+                locations[location_index])
+            # A range spans several lines only when every line of it sits
+            # in the diff's commentable lines; GitHub rejects a comment
+            # crossing a hunk gap, so otherwise only the end line anchors.
+            if (loc_start is not None and loc_start < line
+                    and (commentable is None
+                         or all(n in commentable
+                                for n in range(loc_start, line + 1)))):
+                comment["start_line"] = loc_start
+                comment["start_side"] = "RIGHT"
         return comment
     start, end, _lines = suggestion
     if start != end:
@@ -1166,6 +1408,22 @@ def _room_claim_fence(gh, claim, head=None, posted=False):
                                          else "nothing posted"))
 
 
+def _reject_multi_path(review):
+    """Refuse a payload whose finding names more than one path, before any
+    write: a finding is one file's, and a defect across files is one finding
+    per file linked by ``group``."""
+    for n, f in enumerate(review.get("findings") or [], start=1):
+        paths = []
+        for loc in (f.get("locations") or []) if isinstance(f, dict) else []:
+            path, _line = _parse_location(loc)
+            if path is not None and path not in paths:
+                paths.append(path)
+        if len(paths) > 1:
+            _fail("finding %s names more than one path (%s); emit one "
+                  "finding per file, linked by `group`. Nothing was posted."
+                  % (f.get("id") or n, ", ".join(paths)))
+
+
 def post(pr, review, gh, out=_noop, disposition="all", model=None, git=None,
          status="set", room_agent=None, room_to=None):
     """Publish ``review`` (a parsed /s:review --json object) to pull request
@@ -1183,6 +1441,7 @@ def post(pr, review, gh, out=_noop, disposition="all", model=None, git=None,
     that agent and puts the full summary in the review body; ``room_to``
     addresses each finding task to an agent. Returns a small result dict."""
     git = git or _default_git
+    _reject_multi_path(review)
     claim = None
     if room_agent and os.environ.get(CLAIM_ENV):
         import room_claim
@@ -2067,6 +2326,18 @@ def main(argv=None, gh=None):
                     help="search terms narrowing --repo's open pull "
                          "requests (needs --repo)")
     lk.set_defaults(func=_cmd_linked)
+
+    vj = sub.add_parser(
+        "validate-json", help="check a --json review payload file: prints "
+                              "OK, or one error per line and exits 1")
+    vj.add_argument("path", help="the payload file")
+    vj.set_defaults(func=_cmd_validate_json)
+
+    mg = sub.add_parser(
+        "merge", help="deduplicate a JSON array of candidate findings and "
+                      "print the merged array")
+    mg.add_argument("path", help="the candidates file")
+    mg.set_defaults(func=_cmd_merge)
 
     args = parser.parse_args(argv)
     if args.cmd == "post" and args.room_to and not args.room_agent:

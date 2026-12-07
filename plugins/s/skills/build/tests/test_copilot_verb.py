@@ -1727,10 +1727,16 @@ exit 0
 # and exits with the scripted code.
 ENGINE_STUB = r'''#!/usr/bin/env python3
 import os, sys
+stub = os.environ["STUB_DIR"]
+if "--help" in sys.argv[1:]:
+    path = os.path.join(stub, "engine-help")
+    sys.stdout.write(open(path, encoding="utf-8").read()
+                     if os.path.exists(path)
+                     else "usage: semdiff diff [--max-bytes N] base [head]\n")
+    sys.exit(0)
 with open(os.environ["ENGINE_ARGS"], "a", encoding="utf-8") as fh:
     for arg in sys.argv[1:]:
         fh.write(arg + "\n")
-stub = os.environ["STUB_DIR"]
 if sys.argv[1:2] == ["files"]:
     path = os.path.join(stub, "engine-files")
     if os.path.exists(path):
@@ -1787,6 +1793,7 @@ class GateScriptCase(unittest.TestCase):
                 "cli-out", "cli-code", "cli-timeout", "base-skill",
                 "base-missing", "base-unreadable", "files", "cli-findings",
                 "reject-events", "base-engine", "engine-files", "engine-code",
+                "engine-help",
                 "threads", "threads-fail", "resolve-fail", "reject-comments")
 
     def setUp(self):
@@ -1904,7 +1911,7 @@ class GateScriptCase(unittest.TestCase):
              base_unreadable=False, expect_failure=False, path_shim=False,
              files=None, findings=None, pr_author="pr-author",
              reject_events=(), engine_files=None, engine_code=None,
-             base_engine=None, fast_pass="", threads=None, threads_fail=False,
+             base_engine=None, engine_help=None, fast_pass="", threads=None, threads_fail=False,
              resolve_fail=(), review_model=None, reject_comments=False):
         """Run the gate script for ``event`` and return the statuses it posted,
         in order — one dict of ``-f key=value`` fields per post, with the URL
@@ -1999,6 +2006,8 @@ class GateScriptCase(unittest.TestCase):
             self.plant("engine-code", str(engine_code))
         if base_engine is not None:
             self.plant("base-engine", base_engine)
+        if engine_help is not None:
+            self.plant("engine-help", engine_help)
         if reject_events:
             self.plant("reject-events", "\n".join(reject_events) + "\n")
         if reject_comments:
@@ -3127,7 +3136,16 @@ class GateGroundingTest(GateScriptCase):
         self.cli_gate()
         args = self.recorded("engine")
         self.assertEqual(args, ["files", self.BASE, self.HEAD,
-                                "diff", self.BASE, self.HEAD])
+                                "diff", self.BASE, self.HEAD, "--max-bytes", "0"])
+
+    def test_an_engine_without_max_bytes_is_called_without_the_flag(self):
+        self.cli_gate(engine_help="usage: semdiff diff [--file F] base head\n")
+        self.assertEqual(self.recorded("engine"), [
+            "files", self.BASE, self.HEAD, "diff", self.BASE, self.HEAD])
+
+    def test_an_engine_listing_max_bytes_is_passed_the_flag(self):
+        self.cli_gate(engine_help="usage: semdiff diff [--max-bytes N]\n")
+        self.assertEqual(self.recorded("engine")[-2:], ["--max-bytes", "0"])
 
     def test_the_step_outputs_carry_the_outcome_and_the_count(self):
         self.cli_gate()

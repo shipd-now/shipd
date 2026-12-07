@@ -34,8 +34,9 @@ preamble, no fences, no commentary, and no emoji:
     {
       "id": "f1",
       "severity": "high" | "medium" | "low",
-      "category": "bug" | "contract" | "edge-case" | "untouched-caller" | "spec-coverage" | "test-coverage" | "security" | "performance" | "stability" | "data-integrity" | "description-drift",
-      "locations": ["path/to/file.ext:LINE", "other/file.ext:LINE2"],
+      "category": "bug" | "contract" | "edge-case" | "untouched-caller" | "spec-coverage" | "test-coverage" | "security" | "performance" | "stability" | "data-integrity" | "description-drift" | "documentation" | "maintainability",
+      "locations": ["path/to/file.ext:LINE", "path/to/file.ext:START-END"],
+      "group": "g1",
       "what": "one-line statement of the defect",
       "why": "why it matters",
       "fix": "concrete fix",
@@ -45,7 +46,8 @@ preamble, no fences, no commentary, and no emoji:
   ],
   "change": { "slug": "…", "location": "planned" | "completed", "dir": "…" },
   "spec_coverage": [ { "scenario": "WHEN … THEN …", "state": "met" | "unmet" | "cant-tell" } ],
-  "could_not_verify": [ "…" ]
+  "could_not_verify": [ "…" ],
+  "refuted": [ { "id": "f2", "reason": "the verifier's reason" } ]
 }
 ```
 
@@ -56,9 +58,14 @@ with severity `high`. `change` and `spec_coverage` are present only when a
 planned change was in scope. If the analysis could not run at all, still emit
 a well-formed object whose `could_not_verify` explains why.
 
-The `locations` array is non-empty; `locations[0]` is the primary site where
-the fix would be applied, and any further entries are sites where the same
-defect recurs.
+The `locations` array is non-empty and names **one path**; each entry is
+`path:LINE` or a range `path:START-END`. `locations[0]` is the primary site
+where the fix would be applied, and any further entries are sites in the same
+file where the same defect recurs. A defect in several files is one finding
+per file. `group` is optional: give the findings of one cross-file defect the
+same string id. `refuted` is optional: each entry is the `id` of a finding the
+verifier disputed and its `reason`; the finding stays in `findings`. The final
+message is the object alone: first character `{`, last character `}`.
 
 `description-drift` names a finding where a pull request's title or body
 makes a claim the diff contradicts, undersells, or oversells — present only

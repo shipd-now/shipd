@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""review-gate — launcher for the review skill's `review_gate.py`.
+
+Resolves the script from this file's own real path, so it works from a repo
+checkout and from a versioned plugin cache snapshot alike, then replaces this
+process with it (:func:`os.execv`): stdout, stderr and the exit code are the
+script's own. Being a bare name on PATH, it lets a review run each command as
+one call with no `$CLAUDE_PLUGIN_ROOT` expansion.
+"""
+
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SCRIPT = os.path.normpath(os.path.join(
+    HERE, "..", "skills", "review", "scripts", "review_gate.py"))
+
+os.execv(sys.executable, [sys.executable, SCRIPT, *sys.argv[1:]])

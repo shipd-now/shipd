@@ -336,9 +336,17 @@ jobs:
               outcome=failed
             fi
             if [[ "$outcome" == ok ]]; then
+              # The base ref's engine may predate --max-bytes; pass it only
+              # when the engine's own help lists it.
+              diff_help="$(python3 "$engine" diff --help 2>&1 || true)"
+              max_bytes_args=()
+              if [[ "$diff_help" == *--max-bytes* ]]; then
+                max_bytes_args=(--max-bytes 0)
+              fi
               if ! python3 "$engine" files "$BASE_SHA" "$HEAD_SHA" \
                   > "$files_json" \
                   || ! python3 "$engine" diff "$BASE_SHA" "$HEAD_SHA" \
+                  ${max_bytes_args[@]+"${max_bytes_args[@]}"} \
                   > "$diff_json"; then
                 echo "The review engine failed on $HEAD_SHA; semantic-review" \
                   "is not grounded."

@@ -13,13 +13,13 @@ user's **local, unpushed changes** against a base ref — *before* they open a
 PR, so problems are caught while they are cheap to fix.
 
 `semdiff` does the mechanical work and emits compact JSON. **You** supply the
-judgement. Never read whole files into context when the structural diff and
-targeted lookups will do — that is the entire point.
+judgement. Read the structural diff first, then the bounded context step 2b
+names — never whole files.
 
-Invoke the engine as (it is a plugin script, not a PATH binary):
+Invoke the engine as the plugin's `semdiff` launcher, a bare name on PATH:
 
 ```
-python3 "$CLAUDE_PLUGIN_ROOT/skills/review/scripts/semdiff.py" <subcommand> ...
+semdiff <subcommand> ...
 ```
 
 Subcommands: `diff`, `files`, `lint`, `context`, `change`, `doctor`. All review
@@ -41,11 +41,13 @@ Each file below is read only when its condition fires — not by default.
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/new-code-checks.md` | a function, class, guard, or helper is new in the diff |
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/pr-description.md` | a pull request's title and description are available |
 | `${CLAUDE_PLUGIN_ROOT}/skills/review/references/call-site-tracing.md` | a changed signature, constant, guard, or helper needs chasing to its call sites |
+| `${CLAUDE_PLUGIN_ROOT}/skills/review/references/fan-out.md` | the Agent tool is available, so the review runs as an orchestrator over `s:review-finder` sub-agents |
+| `${CLAUDE_PLUGIN_ROOT}/skills/review/references/minor-findings.md` | the breadth finder, or a single-context breadth sweep, rates a minor defect |
 
 ## Determine what to review
 
 **Base freshness — before the first `semdiff` call, every mode.** Where a
-head ref is given, first run `git rev-parse --verify <head>^{commit}` and pass
+head ref is given, first run `git -C <repo> rev-parse --verify <head>^{commit}` and pass
 the printed commit id as `<head>` to every `semdiff` call, keeping the name
 you were given for `head_given`: the fetch below can rewrite a ref such as
 `FETCH_HEAD`. Only the head is frozen; the base still resolves to its freshly
@@ -53,11 +55,11 @@ fetched remote-tracking commit. The named-PR path already passes commit ids.
 Then fetch the base's remote:
 
 ```
-git fetch origin <base>
+git -C <repo> fetch origin <base>
 ```
 
 Name the base's own remote where it tracks another one — read it from
-`git config branch.<base>.remote` rather than assuming `origin`.
+`git -C <repo> config branch.<base>.remote` rather than assuming `origin`.
 
 The fetch writes remote-tracking refs only — never the working tree, index,
 or a local branch — so the skill's no-modification guarantee holds; it
@@ -84,6 +86,20 @@ and post nothing to a pull request.
   pointed at one: posts its verdict by default, no ask required. See
   `${CLAUDE_PLUGIN_ROOT}/skills/review/references/posting.md` for the flow.
 
+## Orchestration
+
+Where the Agent tool is available, run as a thin orchestrator: resolve the
+endpoints, run `semdiff files`, score the effort, spawn `s:review-finder`
+sub-agents by lens in one message, run `review-gate merge` over their
+findings, spawn one `verify` finder over the merged candidates, apply
+calibration, then present or post. Each finder returns an object of
+`findings`, `could_not_verify` and, where a change is in scope,
+`spec_coverage`; the orchestrator unions the last two into the payload. The orchestrator
+never reads a diff or source file; the finders do. Read
+`${CLAUDE_PLUGIN_ROOT}/skills/review/references/fan-out.md` for the effort
+table, the lenses, the brief and the merge. Where the Agent tool is
+unavailable, run `## Workflow` below in one context.
+
 ## Workflow
 
 Before step 1, run the review-start difftastic check (see Degradation) — it is
@@ -100,10 +116,27 @@ frontend) — not alphabetically, not file-by-file.
 Run `diff <base> [<head>]` for per-file, syntax-aware hunks with
 formatting-only noise stripped. Reason about *what changed structurally* —
 new/removed/modified signatures, altered control flow, changed contracts —
-from this JSON. Do **not** open the raw files unless a hunk is genuinely
-ambiguous. Each file entry carries an `engine` field (`difft` = syntax-aware;
+from this JSON. Each hunk is
+`{"before":[start,count],"after":[start,count],"lines":[...]}`: 1-based
+starts, counts that include context, and full source lines prefixed `-`, `+`
+or a space. The output keeps to a byte budget; a file that does not fit
+carries `"truncated":true`, so read it with `diff <base> [<head>] --file
+<path>` and page with `--from-hunk N`. A page always carries at least one
+hunk, and `--max-bytes 0` disables the budget. Each file entry carries an `engine` field (`difft` = syntax-aware;
 `text` = the degradation engine); the summary carries `signature_changes`, a
 best-effort count you refine.
+
+### 2b. Read what the change touches
+After the diff, read the code around each change, within about 40 KB, using
+ranged reads — never a whole large file:
+- each changed symbol's definition at head;
+- up to 10 callers from `context`;
+- the sibling implementation;
+- the manifest that should declare a new import;
+- the writer of any state the change reads;
+- the real function behind any mock the change adds.
+
+Name each read you skipped in the could-not-verify list.
 
 ### 3. Check downstream impact
 For any changed function/type/message signature, run `context <symbol>` to find
@@ -185,8 +218,9 @@ further location names a site where the defect is visible: a line wrong in
 the same way, a line that shows the mismatch on its own terms, or — where the
 defect is the conjunction of two lines neither wrong alone — the line at
 which it surfaces at run time even though that line is correct in isolation.
-When a defect recurs at multiple sites, write one finding whose `locations`
-array names every site.
+Every finding names **one path**: `path:LINE` or `path:START-END`, further
+locations in the same file only. When a defect recurs in several files, write
+one finding per file and give them one shared `group` id.
 
 **Severity rubric.**
 - **high** — a correctness bug, a contract break with an un-updated consumer, or an
@@ -195,7 +229,11 @@ array names every site.
   wrong behaviour you cannot fully confirm.
 - **low** — a real but minor defect: swallowed errors, resource leaks on rare paths,
   dead or duplicated code, unread variables, unstable ids, or blocking calls in async
-  contexts. Pure style, naming, and formatting are never findings.
+  contexts. A `maintainability` finding is low, and only where it names the
+  convention the change breaks (a nearby identifier casing, a documented rule); style
+  with no named convention is never a finding. A doc comment, README or CHANGELOG
+  line that contradicts the code is a `documentation` finding, rated low, or medium
+  where it misleads an API consumer.
 - **Impact floor.** That low list names *kinds* of defect, not severities. Rate every
   finding by what it does, not which kind it resembles: data loss, data corruption, a
   security exposure, or a broken guarantee is `medium` or `high` even when it arrives
@@ -213,21 +251,22 @@ neither does a finding whose every location is outside the diff hunks (other
 than an `untouched-caller`, `spec-coverage`, `contract` or `test-coverage` one). When unsure between two
 levels, state the doubt rather than inflating.
 
-### 7. Check test coverage, rolled up per cohort
+### 7. Check test coverage, rolled up per test file
 Ask of **every** finding you write, at **every** severity: would an existing
 test fail if this defect regressed? Then roll the answers up — raise **one**
-`test-coverage` finding per cohort that has uncovered findings (see
+`test-coverage` finding per test file that has uncovered findings, anchored at
+the nearest related test's line (see
 `${CLAUDE_PLUGIN_ROOT}/skills/review/references/json-output.md` for the shape),
 naming each defect it would guard and where the tests belong. Never one per
 finding: that multiplies with the findings themselves and buries the defects
-it was meant to flag. A cohort whose findings are all covered raises none.
+it was meant to flag. A test file whose findings are all covered raises none.
 Anchor the roll-up once, where the tests belong — it reports a gap spanning
 sites, not a defect at each.
 
 ## Presentation (human mode — the default)
 
-1. **Effort score (1–5) at the top**, derived from the diff summary counts
-   (files, languages, hunks, kinds, `signature_changes`) plus cohorts touched —
+1. **Effort score (1–5) at the top**, derived from the `semdiff files` summary
+   counts (`files`, `insertions`, `deletions`) plus cohorts touched —
    and, in spec-aware mode, task count and unmet-scenario count. 1 = trivial;
    3 = moderate (several files/cohorts or a signature change); 5 = complex.
    State the number with a one-line justification citing the counts.
@@ -266,7 +305,8 @@ sites, not a defect at each.
    (~0.05–0.15), never opaque pastel fills; never hard-code label text colour;
    never rely on colour alone — label bands as text.
 7. **Findings by cohort** — reuse the summary table's numbers — then the
-   **verdict** and an explicit list of **what you could not verify**.
+   **verdict** and an explicit list of **what you could not verify**, followed by any refuted
+   findings with the verifier's reason; a refuted finding stays reported.
 
 ## Degradation
 
@@ -275,20 +315,22 @@ completing on a text engine nobody can audit; only a single file whose own
 difft output fails to parse still falls back to the text engine for that file
 alone, stamping `engine: "text"` on its entry.
 
-**At review start, before any analysis**, check whether `difft` is on PATH:
+**At review start, before any analysis**, check whether `difft` is available:
 
 ```
-command -v difft
+semdiff doctor
 ```
+
+It prints `+ difft` when present and `- difft` when missing.
 
 - **Present** → proceed directly, syntax-aware. Do **not** invoke the installer.
 - **Missing** → run the tiered installer **once**, automatically:
 
   ```
-  python3 "$CLAUDE_PLUGIN_ROOT/skills/review/scripts/semdiff.py" doctor --fix
+  semdiff doctor --fix
   ```
 
-  then re-probe with `command -v difft`. This is the one place the skill reaches
+  then re-probe with `semdiff doctor`. This is the one place the skill reaches
   the network, and it reaches it solely through `--fix`. Attempt it **at most
   once per review** — never retry, never loop.
   - **Now present** → proceed syntax-aware with no degradation notice and no
@@ -326,6 +368,14 @@ report, the summary comment, and `--json` — never "issue" or "concern".
   repo — the review-start fetch (see Base freshness, above) writes
   remote-tracking refs only, never the working tree, the index, or a local
   branch, and the skill never pulls, rebases, or checks anything out.
+- **One command per call.** Run every command bare: no `;`, no `&&`, no
+  leading `cd`, no `$VAR` expansion. Call `semdiff` and `review-gate` by name
+  and give git the repository with `git -C <repo>`, so a restricted
+  permission allowlist matches each call.
+- **Strict `--json` output.** With `--json` the final message is the object
+  alone, first character `{`, last `}`. With `--json-out <path>`, write the
+  object to `<path>` with the Write tool, run `review-gate validate-json
+  <path>`, and fix the file once if it prints errors.
 - **shipd naming only** — no other product branding or brand marks.
 - Prefer the tool's JSON over re-deriving diffs; that keeps token cost low.
 - Whole-file added/deleted entries have `"hunks": []` and a `"lines"` count. An

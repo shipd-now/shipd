@@ -34,7 +34,8 @@ Subcommands used in a review:
   `--lang` / `--path` cut noise on common names.
 
 Compare the pull request's base against its head — `diff <base> <head>` — which
-uses merge-base (three-dot) semantics, matching what GitHub shows.
+uses merge-base (three-dot) semantics, matching what GitHub shows. Pass
+`--max-bytes 0` to `diff` (when `diff --help` lists it) so its output is never truncated; you cannot page.
 
 When the invoking prompt names files holding the engine's `files` and `diff`
 output, read those as your map and your structural diff (steps 1 and 2 below);
@@ -51,7 +52,7 @@ file-by-file.
 
 ### 2. Read the structural diff
 
-Run `diff`. Reason about *what changed structurally* — new/removed/modified
+Run `diff <base> <head> --max-bytes 0`. Reason about *what changed structurally* — new/removed/modified
 signatures, altered control flow, changed contracts — from that JSON. Do
 **not** open the raw files, and never paste raw file dumps into your reasoning,
 unless a hunk is genuinely ambiguous.
