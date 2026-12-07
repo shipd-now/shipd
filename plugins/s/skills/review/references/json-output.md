@@ -3,8 +3,14 @@
 The skill reads this file when the user passes `--json`, or when it is producing the JSON object the poster consumes.
 
 When the user passes `--json`, emit a single JSON object to stdout and nothing
-else — no preamble, no walkthrough, no diagrams. All analysis still runs; only
-rendering changes. Shape:
+else — no preamble, no walkthrough, no diagrams. The final message is the
+object alone: its first character is `{` and its last is `}`. All analysis
+still runs; only rendering changes.
+
+When the user passes `--json-out <path>`, write the object to `<path>` with the
+Write tool, run `review-gate validate-json <path>`, and where it prints errors
+fix the file once and validate again. The final message then names the path.
+Shape:
 
 ```json
 {
@@ -24,8 +30,9 @@ rendering changes. Shape:
     {
       "id": "f1",
       "severity": "high" | "medium" | "low",
-      "category": "bug" | "contract" | "edge-case" | "untouched-caller" | "spec-coverage" | "test-coverage" | "security" | "performance" | "stability" | "data-integrity" | "description-drift",
-      "locations": ["path/to/file.ext:LINE", "other/file.ext:LINE2"],
+      "category": "bug" | "contract" | "edge-case" | "untouched-caller" | "spec-coverage" | "test-coverage" | "security" | "performance" | "stability" | "data-integrity" | "description-drift" | "documentation" | "maintainability",
+      "locations": ["path/to/file.ext:LINE", "path/to/file.ext:START-END"],
+      "group": "g1",
       "what": "one-line statement of the defect",
       "why": "why it matters",
       "fix": "concrete fix",
@@ -41,7 +48,8 @@ rendering changes. Shape:
   ],
   "change": { "slug": "…", "location": "planned" | "completed", "dir": "…" },
   "spec_coverage": [ { "scenario": "WHEN … THEN …", "state": "met" | "unmet" | "cant-tell" } ],
-  "could_not_verify": [ "…" ]
+  "could_not_verify": [ "…" ],
+  "refuted": [ { "id": "f2", "reason": "the verifier's reason" } ]
 }
 ```
 
@@ -54,9 +62,13 @@ when a change is in scope. Valid JSON only — no fences, no commentary, **no em
 If the analysis cannot run, still emit a well-formed object with `could_not_verify`
 explaining why.
 
-The `locations` array is non-empty; `locations[0]` is the primary site where
-the fix would be applied, and any further entries are sites where the same
-defect recurs.
+The `locations` array is non-empty and names **one path**; each entry is
+`path:LINE` or a range `path:START-END`. `locations[0]` is the primary site
+where the fix would be applied, and any further entries are sites in the same
+file where the same defect recurs. A defect in several files is one finding
+per file. `group` is optional: give the findings of one cross-file defect the
+same string id. `refuted` is optional: each entry is the `id` of a finding
+the verifier disputed and its `reason`; the finding stays in `findings`.
 
 `description-drift` names a finding where a pull request's title or body
 makes a claim the diff contradicts, undersells, or oversells — present only

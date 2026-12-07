@@ -7,7 +7,7 @@ understand a `failed` entry.
 Run:
 
 ```
-python3 "$CLAUDE_PLUGIN_ROOT/skills/review/scripts/semdiff.py" lint <base> [<head>]
+semdiff lint <base> [<head>]
 ```
 
 over the same endpoints already resolved for `diff`/`files`. It emits one

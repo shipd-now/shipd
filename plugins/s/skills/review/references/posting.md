@@ -9,7 +9,7 @@ The review verdict gates a PR only once it reaches GitHub. Posting is a
 (the `--json` object), it shapes the GitHub payloads:
 
 ```
-python3 "$CLAUDE_PLUGIN_ROOT/skills/review/scripts/review_gate.py" post <pr> --from <json|->
+review-gate post <pr> --from <json|->
 ```
 
 **A named pull request is posted to by default** — no ask required. Where the
@@ -80,7 +80,7 @@ The flow:
    whatever fork the head lives in:
 
    ```
-   git fetch origin pull/<number>/head <baseRefOid>
+   git -C <repo> fetch origin pull/<number>/head <baseRefOid>
    ```
 
    Then run the review as `diff <baseRefOid> <headRefOid>` so both sides are
@@ -91,13 +91,13 @@ The flow:
 
    Where the review checks a consumer in another repository, list the
    linked pull requests before judging it:
-   `review_gate.py linked <number> --repo <owner>/<repo> --search <symbol>`.
+   `review-gate linked <number> --repo <owner>/<repo> --search <symbol>`.
    The target pull request's own commits never show a migration that waits
    in another repository. `references/call-site-tracing.md` gives the
    procedure.
 3. **Read prior dispositions and drop what was already answered.** Write the
    draft `--json` object for the findings this review is about to post to a
-   temp file, run `review_gate.py prior <pr> --from <that file>`, and omit
+   temp file, run `review-gate prior <pr> --from <that file>`, and omit
    each finding whose `id` an entry classified `replied` names in its
    `finding` field. `finding` matches a thread at any of the finding's
    locations, including threads an earlier gate posted per location, so a
@@ -116,8 +116,8 @@ The flow:
    to the final report (step 8).
 4. **Emit the machine JSON to a temp file.** Produce the `--json` object (same
    shape and rules as Machine output mode) from the findings that survived
-   step 3, and write it to a temp path, e.g. `"$TMPDIR/review.json"`.
-5. **Run the poster.** `review_gate.py post <pr> --from "$TMPDIR/review.json"`,
+   step 3, and write it to a temp path with the Write tool (`<review-file>` below).
+5. **Run the poster.** `review-gate post <pr> --from <review-file>`,
    adding `--disposition <scope>`, `--model <tier>`, `--status <mode>`,
    `--room-agent <name>` and `--room-to <name>` when the invoker passed them. It upserts the marker summary comment, posts one inline comment per
    finding at its first anchorable location, naming the others on an
@@ -180,7 +180,7 @@ straight to step 8's report.
        reasoned reply onto the finding's thread with
 
        ```
-       review_gate.py reply <pr> <comment-id> --body "<the reason>"
+       review-gate reply <pr> <comment-id> --body "<the reason>"
        ```
 
        where `<comment-id>` is the inline review comment rooting that finding's
@@ -191,7 +191,7 @@ straight to step 8's report.
      mechanically:
 
      ```
-     review_gate.py autoreply <pr> --disposition high-only
+     review-gate autoreply <pr> --disposition high-only
      ```
 
      It posts the canonical policy reply onto every unreplied gate thread
@@ -202,7 +202,7 @@ straight to step 8's report.
      author individual replies; run
 
      ```
-     review_gate.py autoreply <pr> --disposition none
+     review-gate autoreply <pr> --disposition none
      ```
 
      which replies to every unreplied gate thread regardless of severity. The
@@ -216,7 +216,7 @@ straight to step 8's report.
    implemented, answered, or auto-replied, run
 
    ```
-   review_gate.py resolve <pr>
+   review-gate resolve <pr>
    ```
 
    It resolves only the gate-authored threads that carry disposition evidence

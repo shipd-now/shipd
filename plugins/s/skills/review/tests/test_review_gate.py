@@ -2137,14 +2137,18 @@ class IdentityMarkerTest(unittest.TestCase):
 
 
 def _old_location_threads(extras=None):
+    """One finding posted by an earlier gate at two files: each thread carries
+    the per-location identity (the index hashed from the second site on)."""
     f = {"id": "f1", "locations": ["a.py:5", "b.py:9"], "what": "boom",
          "severity": "high", "why": "w", "fix": "x"}
     threads = []
     for i, path in enumerate(("a.py", "b.py")):
         extra = (extras or {}).get(i, {})
-        threads.append(_thread(
-            i + 1, body=review_gate._inline_body(f, location_index=i),
-            path=path, **extra))
+        body = review_gate._inline_body(f, location_index=i)
+        body = body.replace(
+            review_gate._finding_hash(path, "boom"),
+            review_gate._finding_hash(path, "boom", i))
+        threads.append(_thread(i + 1, body=body, path=path, **extra))
     return f, threads
 
 
@@ -2190,11 +2194,23 @@ class PriorTest(unittest.TestCase):
         self.assertEqual([e["finding"] for e in json.loads(out)],
                          ["f1", "f1"])
 
-    def test_finding_identities_lists_every_location_hash(self):
-        f = {"locations": ["a.py:5", "b.py:9"], "what": "boom"}
+    def test_finding_identities_lists_current_and_legacy_hashes(self):
+        f = {"locations": ["a.py:5", "a.py:9"], "what": "boom"}
         self.assertEqual(review_gate.finding_identities(f), [
-            review_gate._finding_hash("a.py", "boom"),
-            review_gate._finding_hash("b.py", "boom", 1)])
+            review_gate._finding_hash("a.py", "boom")] + [
+            review_gate._finding_hash("a.py", "boom", i)
+            for i in range(1, 16)])
+
+    def test_split_grouped_findings_inherit_the_old_threads(self):
+        _f, threads = _old_location_threads()
+        split = [
+            {"id": "f1", "locations": ["a.py:5"], "what": "boom",
+             "severity": "high", "group": "g1"},
+            {"id": "f2", "locations": ["b.py:9"], "what": "boom",
+             "severity": "high", "group": "g1"}]
+        gh = FakeGh(review_threads=threads)
+        entries = review_gate.prior("7", gh, findings=split)
+        self.assertEqual([e["finding"] for e in entries], ["f1", "f2"])
 
     def test_a_reasoned_reply_classifies_replied(self):
         threads = [_gate_thread(1, "high", what="reasoned finding",
@@ -2753,18 +2769,15 @@ class MultiLocationFindingTest(unittest.TestCase):
 
     def test_two_anchorable_locations_post_one_inline_comment(self):
         """Two locations, both in diff, post one comment naming the other."""
-        finding = _finding(locations=["a.py:5", "b.py:10"])
-        gh = _post_finding(finding, files=[
-            {"filename": "a.py", "patch": PATCH_A},
-            {"filename": "b.py", "patch": "@@ -8,3 +8,3 @@\n unchanged\n+added\n unchanged\n"},
-        ])
+        finding = _finding(locations=["a.py:5", "a.py:3"])
+        gh = _post_finding(finding)
         comments = _inline_comments(gh)
         self.assertEqual(len(comments), 1)
         self.assertEqual(comments[0]["path"], "a.py")
         self.assertEqual(comments[0]["line"], 5)
         body = comments[0]["body"]
         self.assertIn("boom", body)
-        self.assertIn("Also recurs at: b.py:10", body)
+        self.assertIn("Also recurs at: a.py:3", body)
         self.assertEqual(review_gate._extract_finding_hash(body),
                          review_gate._finding_hash("a.py", "boom"))
 
@@ -2779,7 +2792,7 @@ class MultiLocationFindingTest(unittest.TestCase):
 
     def test_one_anchorable_one_off_diff_location_posts_one_comment(self):
         """Mixed anchorable/off-diff locations post only the anchorable one."""
-        finding = _finding(locations=["a.py:5", "z.py:99"])
+        finding = _finding(locations=["a.py:5", "a.py:99"])
         gh = _post_finding(finding)
         comments = _inline_comments(gh)
         self.assertEqual(len(comments), 1)
@@ -2791,7 +2804,7 @@ class MultiLocationFindingTest(unittest.TestCase):
 
     def test_all_off_diff_locations_folded_whole(self):
         """All locations off-diff, folded into summary."""
-        finding = _finding(locations=["z.py:99", "y.py:88"])
+        finding = _finding(locations=["z.py:99", "z.py:88"])
         gh = _post_finding(finding)
         comments = _inline_comments(gh)
         self.assertEqual(len(comments), 0)
@@ -2800,40 +2813,37 @@ class MultiLocationFindingTest(unittest.TestCase):
 
     def test_folded_finding_names_every_location(self):
         """A folded multi-location finding names every location."""
-        finding = _finding(locations=["z.py:99", "y.py:88", "x.py:77"])
+        finding = _finding(locations=["z.py:99", "z.py:88", "z.py:77"])
         gh = _post_finding(finding)
         self.assertEqual(len(_inline_comments(gh)), 0)
         body = gh.summary_body()
         self.assertIn("Additional findings", body)
         self.assertIn("- **z.py:99** [", body)
-        self.assertIn("  - Also recurs at: y.py:88, x.py:77", body)
+        self.assertIn("  - Also recurs at: z.py:88, z.py:77", body)
         self.assertIn("z.py:99 (+2 more)", body)
 
     def test_folded_already_there_finding_names_every_location(self):
-        finding = dict(_finding(locations=["z.py:99", "y.py:88"]),
+        finding = dict(_finding(locations=["z.py:99", "z.py:88"]),
                        already_there=True, category="bug")
         gh = _post_finding(finding)
         body = gh.summary_body()
         self.assertIn("- **z.py:99** [", body)
-        self.assertIn("  - Also recurs at: y.py:88", body)
+        self.assertIn("  - Also recurs at: z.py:88", body)
 
     def test_suggestion_only_on_locations_zero_comment(self):
         """The one comment anchors at locations[0] and carries the suggestion."""
         finding = _finding(
-            locations=["a.py:5", "b.py:10"],
+            locations=["a.py:5", "a.py:3"],
             suggestion={"confident": True, "start_line": 5, "end_line": 5,
                        "lines": ["    return None"]})
-        gh = _post_finding(finding, files=[
-            {"filename": "a.py", "patch": PATCH_A},
-            {"filename": "b.py", "patch": "@@ -8,3 +8,3 @@\n unchanged\n+added\n unchanged\n"},
-        ])
+        gh = _post_finding(finding)
         comments = _inline_comments(gh)
         self.assertEqual(len(comments), 1)
         self.assertIn(SUGGESTION_FENCE, comments[0]["body"])
 
     def test_off_diff_first_location_anchors_next_site(self):
         finding = _finding(
-            locations=["z.py:99", "a.py:5"],
+            locations=["a.py:99", "a.py:5"],
             suggestion={"confident": True, "start_line": 5, "end_line": 5,
                        "lines": ["    return None"]})
         gh = _post_finding(finding)
@@ -2842,14 +2852,14 @@ class MultiLocationFindingTest(unittest.TestCase):
         self.assertEqual((comments[0]["path"], comments[0]["line"]), ("a.py", 5))
         body = comments[0]["body"]
         self.assertNotIn(SUGGESTION_FENCE, body)
-        self.assertIn("Also recurs at: z.py:99", body)
+        self.assertIn("Also recurs at: a.py:99", body)
         self.assertEqual(review_gate._extract_finding_hash(body),
-                         review_gate._finding_hash("a.py", "boom", 1))
+                         review_gate._finding_hash("a.py", "boom"))
 
     def test_summary_shows_plus_n_more_for_multi_location(self):
         """Summary table and folded findings show locations[0] + (+N more)."""
         findings = [
-            _finding(locations=["a.py:5", "b.py:10", "c.py:20"]),
+            _finding(locations=["a.py:5", "a.py:3", "a.py:4"]),
             _finding(locations=["x.py:1"], what="single"),
         ]
         gh = FakeGh(files=[{"filename": "a.py", "patch": PATCH_A}])
@@ -3838,6 +3848,200 @@ class LinkedTest(unittest.TestCase):
                 review_gate.main(["linked", "7", "--search", "foo"], gh=fake)
         self.assertNotEqual(ctx.exception.code, 0)
         self.assertEqual(fake.calls, [])
+
+
+def _vfinding(**over):
+    f = {"id": "f1", "severity": "medium", "category": "bug",
+         "locations": ["a.py:3"], "what": "w", "why": "y", "fix": "x",
+         "status": "open", "note": ""}
+    f.update(over)
+    return f
+
+
+class ValidateJsonTest(unittest.TestCase):
+    """`review-gate validate-json <path>` checks the machine payload."""
+
+    def _run(self, payload, raw=None):
+        import contextlib
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "out.json")
+            with open(path, "w") as fh:
+                fh.write(raw if raw is not None else json.dumps(payload))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = review_gate.main(["validate-json", path])
+        return code, buf.getvalue()
+
+    def _payload(self, findings=None, verdict=None, **extra):
+        findings = [_vfinding()] if findings is None else findings
+        if verdict is None:
+            verdict = review_gate.effective_verdict(findings, None)
+        return _review(verdict=verdict, findings=findings, **extra)
+
+    def test_valid_payload_prints_ok(self):
+        code, out = self._run(self._payload())
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_range_group_and_refuted_are_valid(self):
+        payload = self._payload(
+            [_vfinding(locations=["a.py:3-9"], group="g1")],
+            refuted=[{"id": "f2", "reason": "not reachable"}])
+        code, out = self._run(payload)
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_fenced_payload_is_a_parse_error(self):
+        raw = "```json\n" + json.dumps(self._payload()) + "\n```"
+        code, out = self._run(None, raw=raw)
+        self.assertEqual(code, 1)
+        self.assertIn("parse error", out)
+
+    def test_two_path_finding_names_its_id(self):
+        code, out = self._run(self._payload(
+            [_vfinding(id="f7", locations=["a.py:3", "b.py:9"])]))
+        self.assertEqual(code, 1)
+        self.assertIn("f7", out)
+
+    def test_bad_severity(self):
+        code, out = self._run(self._payload(
+            [_vfinding(severity="critical")], verdict="pass"))
+        self.assertEqual(code, 1)
+        self.assertIn("severity", out)
+
+    def test_unknown_category(self):
+        code, out = self._run(self._payload([_vfinding(category="vibes")]))
+        self.assertEqual(code, 1)
+        self.assertIn("category", out)
+
+    def test_empty_locations(self):
+        code, out = self._run(self._payload([_vfinding(locations=[])]))
+        self.assertEqual(code, 1)
+        self.assertIn("locations", out)
+
+    def test_verdict_contradicting_findings(self):
+        code, out = self._run(self._payload(verdict="pass"))
+        self.assertEqual(code, 1)
+        self.assertIn("verdict", out)
+
+    def test_non_string_group(self):
+        code, out = self._run(self._payload([_vfinding(group=3)]))
+        self.assertEqual(code, 1)
+        self.assertIn("group", out)
+
+
+class RangeAndGroupTest(unittest.TestCase):
+    """`path:START-END` ranges, one-path findings and `group` numbering."""
+
+    def test_range_location_parses_end_and_start(self):
+        self.assertEqual(review_gate._parse_location("a.py:10-14"),
+                         ("a.py", 14))
+        self.assertEqual(review_gate._parse_location_range("a.py:10-14"),
+                         ("a.py", 10, 14))
+        self.assertEqual(review_gate._parse_location_range("a.py:7"),
+                         ("a.py", 7, 7))
+
+    def test_range_anchors_a_multi_line_comment(self):
+        gh = _post_finding(_finding(locations=["a.py:2-5"]))
+        comment = _inline_comments(gh)[0]
+        self.assertEqual((comment["start_line"], comment["line"]), (2, 5))
+        self.assertEqual(comment["start_side"], "RIGHT")
+
+    def test_multi_path_finding_is_refused_and_nothing_posted(self):
+        import contextlib
+        gh = FakeGh(files=[{"filename": "a.py", "patch": PATCH_A}])
+        payload = _review(verdict="changes-requested", findings=[
+            _finding(locations=["a.py:5", "b.py:9"])])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "r.json")
+            with open(path, "w") as fh:
+                json.dump(payload, fh)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code, _out = _run_main(["post", "7", "--from", path], gh)
+        self.assertNotEqual(code, 0)
+        self.assertIn("f1", err.getvalue())
+        self.assertEqual(gh.review_posts, [])
+        self.assertIsNone(gh.summary_body())
+        self.assertEqual([c for c in gh.calls if "-X" in c[0]], [])
+
+    def test_grouped_findings_number_as_3a_3b(self):
+        findings = [
+            dict(_finding(what="one"), id="f1"),
+            dict(_finding(what="two"), id="f2"),
+            dict(_finding(what="three", locations=["a.py:2"]), id="f3",
+                 group="g1"),
+            dict(_finding(what="four", locations=["a.py:4"]), id="f4",
+                 group="g1"),
+            dict(_finding(what="five"), id="f5")]
+        body = review_gate.render_summary(
+            _review(verdict="changes-requested", findings=findings), [])
+        rows = [ln.split("|")[1].strip() for ln in body.splitlines()
+                if ln.startswith("| ") and "---" not in ln][1:]
+        self.assertEqual(rows, ["1", "2", "3a", "3b", "4"])
+
+    def test_group_members_stay_consecutive(self):
+        findings = [
+            dict(_finding(what="one"), group="g"),
+            dict(_finding(what="two")),
+            dict(_finding(what="three"), group="g")]
+        rows = [label for label, _f in review_gate._numbered_rows(findings)]
+        self.assertEqual(rows, ["1a", "1b", "2"])
+
+
+def _cand(fid, loc, what, *, severity="low", category="bug", why="w"):
+    return {"id": fid, "severity": severity, "category": category,
+            "locations": [loc], "what": what, "why": why, "fix": "x"}
+
+
+class MergeFindingsTest(unittest.TestCase):
+    def test_exact_duplicates_collapse(self):
+        a = _cand("f1", "a.py:10", "the loop skips the last item")
+        merged = review_gate.merge_findings([a, dict(a, id="f2")])
+        self.assertEqual(len(merged), 1)
+
+    def test_near_lines_same_category_merge_to_higher_severity(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "a.py:10", "alpha beta", severity="low"),
+            _cand("f2", "a.py:13", "gamma delta", severity="medium")])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["severity"], "medium")
+        self.assertEqual(set(merged[0]["locations"]),
+                         {"a.py:10", "a.py:13"})
+
+    def test_same_what_in_different_files_stays_two(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "a.py:10", "same text here"),
+            _cand("f2", "b.py:10", "same text here")])
+        self.assertEqual(len(merged), 2)
+
+    def test_jaccard_merges_across_categories(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "a.py:10", "the cache key omits the tenant id",
+                  category="bug"),
+            _cand("f2", "a.py:90", "cache key omits the tenant id here",
+                  category="security")])
+        self.assertEqual(len(merged), 1)
+
+    def test_distant_different_findings_stay_two(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "a.py:10", "alpha beta gamma"),
+            _cand("f2", "a.py:90", "one two three", category="bug")])
+        self.assertEqual(len(merged), 2)
+
+    def test_longer_why_is_kept(self):
+        merged = review_gate.merge_findings([
+            _cand("f1", "a.py:10", "x y", why="short"),
+            _cand("f2", "a.py:11", "p q", why="a much longer reason")])
+        self.assertEqual(merged[0]["why"], "a much longer reason")
+
+    def test_merge_command_prints_compact_array(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.json")
+            with open(path, "w") as fh:
+                json.dump([_cand("f1", "a.py:10", "x y"),
+                           _cand("f2", "a.py:10", "x y")], fh)
+            code, out = _run_main(["merge", path], FakeGh())
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)), 1)
+        self.assertNotIn(", ", out)
 
 
 if __name__ == "__main__":

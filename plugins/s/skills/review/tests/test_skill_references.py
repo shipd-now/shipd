@@ -420,7 +420,8 @@ class SkillMdStructureTest(unittest.TestCase):
         cls.lines = cls.text.splitlines()
 
     def test_under_line_ceiling(self):
-        """SKILL.md's ceiling falls from 400 to 340.
+        """SKILL.md's ceiling is 400 again (review-bench-recall); the history
+        below explains the earlier fall from 400 to 340.
 
         review-revert-to-260 removes the related-file-context step, the
         verify stage, the two-stage rubric split, and everything else that
@@ -476,9 +477,10 @@ class SkillMdStructureTest(unittest.TestCase):
         paragraphs up went stale the moment v0.6.276 added four lines.
         """
         self.assertLess(
-            len(self.lines), 340,
-            "SKILL.md must stay under 340 lines now that the further-location "
-            "distance condition is reverted")
+            len(self.lines), 400,
+            "SKILL.md must stay under 400 lines: review-bench-recall raises "
+            "the ceiling from 340 for the fan-out section and the "
+            "one-command rule, which cannot move to a reference")
 
     def test_no_moved_headings_remain(self):
         for heading in MOVED_HEADINGS:
@@ -489,7 +491,7 @@ class SkillMdStructureTest(unittest.TestCase):
     def test_workflow_steps_stayed_inline(self):
         self.assertIn("## Workflow", self.text)
         self.assertIn("### 1. Map the change", self.text)
-        self.assertIn("### 7. Check test coverage, rolled up per cohort",
+        self.assertIn("### 7. Check test coverage, rolled up per test file",
                       self.text)
 
     def test_severity_rubric_stayed_inline(self):
@@ -499,7 +501,8 @@ class SkillMdStructureTest(unittest.TestCase):
         self.assertIn("**low**", self.text)
 
     def test_difft_probe_stayed_inline(self):
-        self.assertIn("command -v difft", self.text)
+        self.assertIn("semdiff doctor", self.text)
+        self.assertNotIn("command -v difft", self.text)
 
     def test_base_freshness_block_stayed_inline(self):
         self.assertIn("Base freshness", self.text)
@@ -674,8 +677,9 @@ class TestCoverageRollupTest(unittest.TestCase):
                 self.assertRegex(
                     text,
                     r"one[*_`\s]+test-coverage[*_`\s]+finding[*_`\s]+per"
-                    r"[*_`\s]+cohort",
-                    f"{path} must raise one test-coverage finding per cohort")
+                    r"[*_`\s]+test[*_`\s]+file",
+                    f"{path} must raise one test-coverage finding per test "
+                    "file")
                 self.assertIn(
                     "never one per finding", text,
                     f"{path} must rule out the per-finding form explicitly")
@@ -1044,12 +1048,18 @@ class CopilotTemplateRubricMatchesSkillTest(unittest.TestCase):
     RUBRIC_ELEMENTS = (
         ("the low definition", "a real but minor defect"),
         ("the kinds list", "swallowed errors"),
-        ("the style exclusion", "are never findings"),
         ("the floor", "of defect, not severities"),
         ("instance 1", "hides a failure"),
         ("instance 2", "drops the record"),
         ("instance 3", "loses the only copy"),
     )
+
+    def test_skill_gates_minor_findings_on_a_named_convention(self):
+        """The style exclusion is `SKILL.md`'s alone now: the template is out
+        of review-bench-recall's scope and keeps its own wording."""
+        skill = _flat(_read(SKILL_MD))
+        self.assertIn("names the convention the change breaks", skill)
+        self.assertIn("is never a finding", skill)
 
     def test_both_surfaces_state_every_rubric_element(self):
         skill, template = _flat(_read(SKILL_MD)), _flat(_read(COPILOT_SKILL_MD))
@@ -1852,16 +1862,113 @@ class ExternalConsumerRuleTest(unittest.TestCase):
         self._assert_holds(
             os.path.join(REFERENCES_DIR, "call-site-tracing.md"),
             ("## Consumers in another repository",
-             'review_gate.py" linked', "?ref=", "could-not-verify"))
+             "review-gate linked", "?ref=", "could-not-verify"))
 
     def test_posting_flow_names_the_verb(self):
         self._assert_holds(os.path.join(REFERENCES_DIR, "posting.md"),
-                           ("review_gate.py linked",))
+                           ("review-gate linked",))
 
     def test_reference_free_surfaces_carry_the_rule(self):
         for path in (COPILOT_SKILL_MD, HARNESS_REVIEW_BODY):
             self._assert_holds(path,
                                ("another repository", "?ref=", "/timeline"))
+
+
+def _fenced_blocks(text):
+    """(info string, body) of every fenced code block in ``text``."""
+    blocks, info, body = [], None, []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if info is None:
+                info, body = stripped[3:].strip().lower(), []
+            else:
+                blocks.append((info, "\n".join(body)))
+                info = None
+        elif info is not None:
+            body.append(line)
+    return blocks
+
+
+class CategoryEnumParityTest(unittest.TestCase):
+    """`review_gate.CATEGORIES` and json-output.md name the same categories."""
+
+    def test_categories_match_json_output(self):
+        line = next(ln for ln in _read(JSON_OUTPUT_MD).splitlines()
+                    if '"category":' in ln)
+        self.assertEqual(set(re.findall(r'"([a-z-]+)"', line)) - {"category"},
+                         set(review_gate.CATEGORIES))
+
+
+REVIEW_FINDER_MD = os.path.join(PLUGIN_S_ROOT, "agents", "review-finder.md")
+
+
+class PermissionSafeCommandsTest(unittest.TestCase):
+    """Every command the review skill instructs is one call: no `;`, no
+    `&&`, no leading `cd`, no `$` expansion (review-permission-safe-commands),
+    so a restricted permission allowlist can match it."""
+
+    def _files(self):
+        files = [SKILL_MD]
+        files += sorted(glob.glob(os.path.join(REFERENCES_DIR, "*.md")))
+        if os.path.exists(REVIEW_FINDER_MD):
+            files.append(REVIEW_FINDER_MD)
+        return files
+
+    def test_no_chained_or_expanding_command_in_fences(self):
+        offences = []
+        for path in self._files():
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for info, body in _fenced_blocks(text):
+                if info == "json":
+                    continue
+                for line in body.split("\n"):
+                    if (";" in line or "&&" in line or "$" in line
+                            or re.match(r"\s*cd\s", line)):
+                        offences.append("%s: %s" % (
+                            os.path.relpath(path, PLUGIN_S_ROOT),
+                            line.strip()))
+        self.assertEqual(offences, [])
+
+    def test_every_git_command_names_the_repo(self):
+        """A backticked or fenced command beginning `git ` carries `-C `."""
+        offences = []
+        for path in self._files():
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            commands = []
+            for info, body in _fenced_blocks(text):
+                commands += [ln.strip() for ln in body.split("\n")]
+            commands += re.findall(r"`([^`\n]+)`", text)
+            for cmd in commands:
+                if re.match(r"git\s", cmd) and not re.match(r"git -C ", cmd):
+                    offences.append("%s: %s" % (
+                        os.path.relpath(path, PLUGIN_S_ROOT), cmd))
+        self.assertEqual(offences, [])
+
+
+FAN_OUT_MD =os.path.join(REFERENCES_DIR, "fan-out.md")
+
+
+class FanOutFilesTest(unittest.TestCase):
+    """The fan-out reference and the lean finder agent (review-fan-out)."""
+
+    def test_effort_one_two_runs_only_correctness_and_breadth(self):
+        text = _read(FAN_OUT_MD)
+        row = next(ln for ln in text.splitlines() if ln.startswith("| 1-2"))
+        self.assertIn("correctness", row)
+        self.assertIn("breadth", row)
+        for other in ("risk", "tests", "contracts-and-packaging"):
+            self.assertNotIn(other, row)
+        self.assertIn("only correctness and breadth", text)
+
+    def test_finder_declares_exactly_the_four_tools(self):
+        text = _read(REVIEW_FINDER_MD)
+        front = text.split("---")[1]
+        self.assertRegex(front, r"(?m)^tools: Read, Grep, Glob, Bash$")
+        self.assertNotRegex(front, r"(?m)^model:")
+        self.assertNotIn("mcpServers", front)
 
 
 if __name__ == "__main__":

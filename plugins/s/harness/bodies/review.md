@@ -1,9 +1,9 @@
 <!-- description: Run a semantic review of local changes against a base ref before they are pushed. -->
 # /s:review — semantic review of local changes before they ship
 
-You supply the judgement; `git` supplies the mechanics. Reason over the diff,
-never over whole files dumped into context. The review is read-only — it never
-edits the repository.
+You supply the judgement; `git` supplies the mechanics. Reason over the diff
+and bounded context, never whole files dumped in. The review is read-only — it
+never edits the repository.
 
 <!-- include:preamble -->
 
@@ -25,10 +25,10 @@ edits the repository.
    api, frontend, tests, and this repo's own spec artifacts. Review cohort by
    cohort with the foundational layers first (contracts and database before
    api before frontend), never alphabetically and never file by file.
-3. **Read the diff structurally.** `git diff <base> -- <cohort paths>`, and
-   reason about what changed *structurally*: signatures added, removed, or
-   altered; control flow rerouted; contracts broken. Open a whole file only
-   when a hunk is genuinely ambiguous, or when a file is new and matters.
+3. **Read the diff structurally.** `git diff <base> -- <cohort paths>`, by
+   signatures, control flow, contracts. Then ranged-read (~40 KB) definitions,
+   up to 10 callers, the sibling, a new import's manifest, state writers, and
+   the real function behind a new mock.
 4. **Chase every changed signature to its call sites.** For each changed
    function, type, or message shape, `git grep -n "<symbol>"` across the repo.
    Call sites the search finds but the diff does not touch are your
@@ -97,7 +97,7 @@ edits the repository.
     - **low** — a real but minor defect: a swallowed error, a resource/file
       leak on a rare path, dead or duplicated code, an unread field, an
       unstable identity (e.g. an index-based list key), or a blocking call in
-      an async context. Pure style, naming, and formatting are never findings.
+      an async context. `maintainability`/`documentation` need a named convention.
     That low list names *kinds* of defect, not severities. Rate every finding by
     what it does, not which kind it resembles: data loss, data corruption, a
     security exposure, or a broken guarantee is medium or high even when it
@@ -113,12 +113,12 @@ edits the repository.
     **Fix required** when any finding is high or medium, **Ship it** otherwise.
     When you are unsure between two levels, state the doubt rather than
     inflating it. Close with an explicit list of what you could not verify.
-12. **Check test coverage, rolled up per cohort.** For every finding you
+12. **Check test coverage, rolled up per test file.** For every finding you
     write, at every severity, ask whether an existing test would fail if
-    that defect regressed. Raise one `test-coverage` finding per cohort
+    that defect regressed. Raise one `test-coverage` finding per test file
     with uncovered findings, naming each defect it would guard and where
     the tests belong — never one per finding, which multiplies with the
-    findings and buries them. Anchor it once, where the tests belong.
+    findings and buries them. Anchor it once, at the nearest test's line.
 13. **Hand off.** Fix-required findings go back through `/s:build`'s
     implementation loop while the branch is still open, or — once it has
     merged — become a new change through `/s:plan`. Never open a second pull
