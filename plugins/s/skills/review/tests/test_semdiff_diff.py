@@ -524,6 +524,48 @@ class SizeAgainstGitDiffTest(unittest.TestCase):
         self.assertLessEqual(len(r.stdout), len(raw))
 
 
+class OneSidedTokenChangeTest(unittest.TestCase):
+    """difftastic marks only the added token of `foo(a)` -> `foo(a, b)`; the
+    old line must still be emitted as `-` and later hunks must keep their
+    alignment, matching `git diff -U3` on starts, counts and lines."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="semdiff-onesided-")
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q",
+                        self.repo], check=True, capture_output=True)
+        git(self.repo, "config", "user.email", "t@example.com")
+        git(self.repo, "config", "user.name", "Test")
+        git(self.repo, "config", "commit.gpgsign", "false")
+        old = ["foo(a)"] + [f"v{n} = {n}" for n in range(1, 30)]
+        new = list(old)
+        new[0] = "foo(a, b)"
+        new[20] = "v20 = 99"
+        self._write("m.py", "\n".join(old) + "\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "init")
+        self._write("m.py", "\n".join(new) + "\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, rel, text):
+        with open(os.path.join(self.repo, rel), "w") as fh:
+            fh.write(text)
+
+    @unittest.skipUnless(HAVE_DIFFT, "difftastic not installed")
+    def test_difft_hunks_match_git_diff(self):
+        rc, out, err = run_semdiff(self.repo, "diff", "HEAD")
+        self.assertEqual(rc, 0, err)
+        entry = {f["path"]: f for f in out["files"]}["m.py"]
+        self.assertEqual(entry["engine"], "difft")
+        want = semdiff._parse_unified_hunks(git(
+            self.repo, "diff", "-U3", "HEAD", "--", "m.py").stdout)
+        self.assertEqual(len(want), 2)
+        self.assertEqual(entry["hunks"], want)
+
+
 class EmptyEndpointTest(unittest.TestCase):
     """A file present at an endpoint with empty content is not a file absent
     from it. Emptying a tracked file is a modification, not a deletion, and

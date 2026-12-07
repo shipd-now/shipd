@@ -1,6 +1,6 @@
 ---
 name: review-finder
-description: Lens finder for the shipd semantic review — runs one lens of the review workflow over a change and returns its findings as one compact JSON array.
+description: Lens finder for the shipd semantic review — runs one lens of the review workflow over a change and returns its findings as one compact JSON object.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -32,7 +32,7 @@ After the structural diff, read the code the change touches, within about
 - the writer of any state the change reads;
 - the real function behind any mock the change adds.
 
-Name any read you skip in the `why` of the finding it would have settled. Never read a whole large file when a range will do.
+Record any read you skip in `could_not_verify`, never in a finding's `why`. Never read a whole large file when a range will do.
 
 ## One command per call
 
@@ -51,7 +51,12 @@ every one.
 
 ## What to return
 
-Your final message is one compact JSON array and nothing else: no prose, no
-code fence. For a finding lens each entry has `severity`, `category`,
-`locations` (one path, as `path:LINE` or `path:START-END`), `what`, `why` and
-`fix`. An empty result is `[]`.
+Your final message is one compact JSON object and nothing else: no prose, no
+code fence: `{"findings":[...],"could_not_verify":[...],"spec_coverage":[...]}`.
+Each finding has `severity`, `category`, `locations` (one path, as
+`path:LINE` or `path:START-END`), `what`, `why` and `fix`. `could_not_verify`
+holds one string per skipped read, text-engine fallback or failed fetch.
+Include `spec_coverage` only when a change is in scope, in the shape of
+`references/json-output.md`. An empty result is
+`{"findings":[],"could_not_verify":[]}`. The `verify` lens keeps its array of
+`{"id","state","reason"}`.

@@ -90,8 +90,11 @@ and post nothing to a pull request.
 
 Where the Agent tool is available, run as a thin orchestrator: resolve the
 endpoints, run `semdiff files`, score the effort, spawn `review-finder`
-sub-agents by lens in one message, spawn one `verify` finder, run
-`review-gate merge` over the candidates, then present or post. The orchestrator
+sub-agents by lens in one message, run `review-gate merge` over their
+findings, spawn one `verify` finder over the merged candidates, apply
+calibration, then present or post. Each finder returns an object of
+`findings`, `could_not_verify` and, where a change is in scope,
+`spec_coverage`; the orchestrator unions the last two into the payload. The orchestrator
 never reads a diff or source file; the finders do. Read
 `${CLAUDE_PLUGIN_ROOT}/skills/review/references/fan-out.md` for the effort
 table, the lenses, the brief and the merge. Where the Agent tool is
@@ -261,8 +264,7 @@ sites, not a defect at each.
 ## Presentation (human mode — the default)
 
 1. **Effort score (1–5) at the top**, derived from the `semdiff files` summary
-   counts (files, languages, hunks, `insertions`, `deletions`,
-   `signature_changes`) plus cohorts touched —
+   counts (`files`, `insertions`, `deletions`) plus cohorts touched —
    and, in spec-aware mode, task count and unmet-scenario count. 1 = trivial;
    3 = moderate (several files/cohorts or a signature change); 5 = complex.
    State the number with a one-line justification citing the counts.

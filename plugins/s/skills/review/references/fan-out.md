@@ -12,10 +12,9 @@ The orchestrator is the main session. It keeps four jobs and does nothing else:
 
 - resolve the endpoints, with the base-freshness fetch from SKILL.md;
 - run `semdiff files <base> <head>` and score the effort from its summary
-  counts (`files`, `hunks`, `insertions`, `deletions`, `signature_changes`)
-  plus the cohorts touched;
+  counts (`files`, `insertions`, `deletions`) plus the cohorts touched;
 - ask the user any question, and post to a named pull request;
-- merge the finders' output, apply the severity rubric, and present.
+- union the finders' output, apply the severity rubric, and present.
 
 It never reads a diff or a source file. Every read of the change belongs to a
 finder, so the main context stays small and cheap.
@@ -29,8 +28,8 @@ finder, so the main context stays small and cheap.
 | 4-5 | adds `contracts-and-packaging` |
 
 At effort 1 and 2 the finders are only correctness and breadth. Spawn every
-finder in one message so they run in parallel. Then spawn the `verify` finder
-once the candidates are merged.
+finder in one message so they run in parallel. Merge, then spawn the `verify`
+finder over the merged candidates.
 
 ## The lenses
 
@@ -58,8 +57,11 @@ Give each finder one brief with these fields, and nothing it can derive itself:
 - for `breadth`, the spec-aware change name and the pull request number, where
   either applies.
 
-A finder returns one compact JSON array of findings in the shape of
-`references/json-output.md`, one path per finding, and nothing else.
+A finder returns one compact JSON object,
+`{"findings":[...],"could_not_verify":[...],"spec_coverage":[...]}`, with
+`spec_coverage` only when a change is in scope, and nothing else. Its findings
+are in the shape of `references/json-output.md`, one path per finding. Skipped
+reads go in `could_not_verify`, never in a finding's `why`.
 
 ## The verify pass
 
@@ -73,12 +75,15 @@ and into the human report beside the could-not-verify list.
 
 ## Merge
 
-- Write the finders' arrays, joined into one array, to a file with the Write
-  tool.
+- Write the finders' `findings` arrays, joined into one array, to a file with
+  the Write tool.
 - Run `review-gate merge <file>` as one bare command. It prints the
   deduplicated array: findings in one file merge when their ranges overlap or
   lie within 5 lines in one category, or when their wording matches closely.
   The merged finding keeps the higher severity and the longer `why`.
+- Union every finder's `could_not_verify` into the payload's
+  `could_not_verify`, and carry the `spec_coverage` entries into its
+  `spec_coverage`.
 - Number the merged findings `f1`, `f2`, and so on. Give findings that came
   from one cross-file defect a shared `group` id.
 

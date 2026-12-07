@@ -418,7 +418,17 @@ def validate_payload(obj):
                     errors.append("refuted entry %d needs string id and "
                                   "reason" % n)
     if findings is not None and isinstance(obj.get("verdict"), str):
-        want = effective_verdict(counted, obj.get("spec_coverage"))
+        # No diff is available here, so a finding outside the exempt
+        # categories may sit wholly outside the hunks and not count (see
+        # `already_there`). `pass` is contradicted only by what always
+        # counts; `changes-requested` needs something that could count.
+        spec = obj.get("spec_coverage")
+        if obj["verdict"] == "pass":
+            always = [f for f in counted
+                      if f.get("category") in EXEMPT_CATEGORIES]
+            want = effective_verdict(always, spec)
+        else:
+            want = effective_verdict(counted, spec)
         if obj["verdict"] != want:
             errors.append("verdict %r contradicts the findings (expected %r)"
                           % (obj["verdict"], want))
@@ -869,16 +879,15 @@ def _finding_hash(path, what, index=0):
     """The finding identity `_inline_body` embeds and `prior` matches against:
     the first twelve hex characters of the SHA-256 of ``path``, a newline,
     ``what`` lowercased with whitespace runs collapsed to a single space, and
-    optionally an ``index`` — the legacy per-location scheme, which only
-    `finding_identities` still computes, so a thread an earlier gate posted
-    per location keeps matching. Every marker the poster renders is index-free.
+    optionally an ``index``. Every marker the poster renders is index-free:
+    one finding is one identity and one disposition, whatever its locations.
+    The index is legacy — only `finding_identities` computes it, so a thread
+    an earlier gate posted per location keeps matching.
 
     A line number is deliberately excluded — a finding's line moves as the
     diff around it changes, so an anchor-based identity would miss the
-    recurrence it exists to catch. The index is included only when there are
-    multiple locations, so a single-location finding's hash is byte-identical
-    to today's. Each site of a multi-location finding gets its own identity
-    via the index, so each is dispositioned independently."""
+    recurrence it exists to catch. A non-zero ``index`` adds one more digest
+    input; index 0 is byte-identical to the index-free hash."""
     normalized = " ".join((what or "").lower().split())
     # Only include index in the digest when it's non-zero (multi-location case)
     if index > 0:
@@ -1257,10 +1266,13 @@ def _review_comment(f, path, line, commentable=None, location_index=0,
         if location_index < len(locations):
             _p, loc_start, _end = _parse_location_range(
                 locations[location_index])
-            # A range spans several lines only when both ends are in the
-            # diff; GitHub rejects the comment otherwise.
+            # A range spans several lines only when every line of it sits
+            # in the diff's commentable lines; GitHub rejects a comment
+            # crossing a hunk gap, so otherwise only the end line anchors.
             if (loc_start is not None and loc_start < line
-                    and (commentable is None or loc_start in commentable)):
+                    and (commentable is None
+                         or all(n in commentable
+                                for n in range(loc_start, line + 1)))):
                 comment["start_line"] = loc_start
                 comment["start_side"] = "RIGHT"
         return comment

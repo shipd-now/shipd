@@ -2726,7 +2726,7 @@ scale with effort:
 - at effort 4–5, those plus `contracts-and-packaging`.
 
 The `review-finder` agent SHALL declare only the Read, Grep, Glob and Bash
-tools, and SHALL return one JSON array of findings and nothing else. Where the
+tools, and SHALL return one JSON object carrying its `findings`, its `could_not_verify` entries and, where a change is in scope, its `spec_coverage`, and nothing else. Where the
 Agent tool is unavailable, the skill SHALL run its `## Workflow` in one
 context. `semdiff files` SHALL report `insertions` and `deletions` totals in
 its summary.

@@ -3918,7 +3918,8 @@ class ValidateJsonTest(unittest.TestCase):
         self.assertIn("locations", out)
 
     def test_verdict_contradicting_findings(self):
-        code, out = self._run(self._payload(verdict="pass"))
+        code, out = self._run(self._payload(
+            [_vfinding(category="contract")], verdict="pass"))
         self.assertEqual(code, 1)
         self.assertIn("verdict", out)
 
@@ -3926,6 +3927,39 @@ class ValidateJsonTest(unittest.TestCase):
         code, out = self._run(self._payload([_vfinding(group=3)]))
         self.assertEqual(code, 1)
         self.assertIn("group", out)
+
+    def test_pass_with_out_of_hunk_eligible_blocking_finding_is_valid(self):
+        # validate-json cannot see the diff, so a non-exempt blocking
+        # finding may be already-there and not count: `pass` stands.
+        code, out = self._run(self._payload(
+            [_vfinding(category="bug", severity="medium")], verdict="pass"))
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_pass_with_exempt_blocking_finding_is_contradiction(self):
+        code, out = self._run(self._payload(
+            [_vfinding(category="untouched-caller", severity="high")],
+            verdict="pass"))
+        self.assertEqual(code, 1)
+        self.assertIn("verdict", out)
+
+    def test_pass_with_unmet_spec_coverage_is_contradiction(self):
+        code, out = self._run(self._payload(
+            [], verdict="pass",
+            spec_coverage=[{"id": "r1", "state": "unmet"}]))
+        self.assertEqual(code, 1)
+        self.assertIn("verdict", out)
+
+    def test_changes_requested_without_blocking_finding_is_error(self):
+        code, out = self._run(self._payload(
+            [_vfinding(severity="low")], verdict="changes-requested"))
+        self.assertEqual(code, 1)
+        self.assertIn("verdict", out)
+
+    def test_changes_requested_with_eligible_blocking_finding_is_valid(self):
+        code, out = self._run(self._payload(
+            [_vfinding(category="bug", severity="high")],
+            verdict="changes-requested"))
+        self.assertEqual((code, out.strip()), (0, "OK"))
 
 
 class RangeAndGroupTest(unittest.TestCase):
@@ -3944,6 +3978,16 @@ class RangeAndGroupTest(unittest.TestCase):
         comment = _inline_comments(gh)[0]
         self.assertEqual((comment["start_line"], comment["line"]), (2, 5))
         self.assertEqual(comment["start_side"], "RIGHT")
+
+    def test_range_across_two_hunks_anchors_the_end_line_only(self):
+        patch = ("@@ -1,2 +1,3 @@\n a\n+b\n c\n"
+                 "@@ -20,2 +21,3 @@\n x\n+y\n z\n")
+        gh = _post_finding(
+            _finding(locations=["a.py:2-22"]),
+            files=[{"filename": "a.py", "patch": patch}])
+        comment = _inline_comments(gh)[0]
+        self.assertEqual(comment["line"], 22)
+        self.assertNotIn("start_line", comment)
 
     def test_multi_path_finding_is_refused_and_nothing_posted(self):
         import contextlib

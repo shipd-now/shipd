@@ -507,12 +507,19 @@ def summarize_chunks(chunks, old_text, new_text):
     del_nums, add_nums = set(), set()
     for chunk in chunks:
         for line in chunk:
+            sides = {side: line.get(side) or {} for side in ("lhs", "rhs")}
+            # difftastic pairs the two sides of a chunk line; when only one
+            # side carries a token change (`foo(a)` -> `foo(a, b)`) the
+            # paired line on the other side still differs as a whole line,
+            # so a change on either side marks every side present.
+            if not any(i.get("changes") for i in sides.values()):
+                continue
             for side, nums in (("lhs", del_nums), ("rhs", add_nums)):
-                info = line.get(side) or {}
-                if info.get("changes") and info.get("line_number") is not None:
+                n = sides[side].get("line_number")
+                if n is not None:
                     # difftastic reports a 0-based line_number; normalize to
                     # 1-based so both engines agree with `grep -n` truth.
-                    nums.add(info["line_number"] + 1)
+                    nums.add(n + 1)
     return _hunks_from_changes(old_text, new_text, del_nums, add_nums)
 
 
