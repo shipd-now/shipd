@@ -7391,6 +7391,35 @@ class DriftTest(SpecStatusTestBase):
         self.assertEqual(r.stdout.count("file-drift"), 1)
         self.assertIn("drift: 2 finding(s).", r.stdout)
 
+    def test_external_store_change_measures_clean(self):
+        """A change in an external ``store_root`` (its own git repo, outside
+        this one) is measured without an out-of-repo ``:(exclude)`` pathspec,
+        which git would refuse with "git grep failed"."""
+        store_repo = tempfile.mkdtemp(prefix="spec-status-store-")
+        self.addCleanup(shutil.rmtree, store_repo, ignore_errors=True)
+        store_root = os.path.join(store_repo, "specs")
+        self._write(".shipd-config.json",
+                    json.dumps({"store_root": store_root}))
+        stamp = self._commit_all("store config")
+        # The store's per-repo folder holds planned/ directly (no .shipd/).
+        self._write(
+            os.path.join(store_root, os.path.basename(self.root), "planned",
+                         "feat", "plan.md"),
+            "# feat\nStatus: ready\nPlanned-at: %s\n\n## Idea\nA summary."
+            "\n\n## Implementation\n- `src/engine.py`\n- `kept`\n"
+            "- `new_verb`\n" % stamp)
+        self._git("init", "-q", "-b", "main", root=store_repo)
+        for pair in (("user.email", "test@example.com"),
+                     ("user.name", "Test")):
+            self._git("config", *pair, root=store_repo)
+        self._git("add", "-A", root=store_repo)
+        self._git("commit", "-q", "-m", "store baseline", root=store_repo)
+        r = self.cli("drift", "feat")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("git grep failed", r.stdout + r.stderr)
+        self.assertIn("planned-at: %s (stamp)" % stamp, r.stdout)
+        self.assertIn("drift: clean (no findings).", r.stdout)
+
     def test_no_commit_since_stamp_is_clean(self):
         self.make_stamped_change(
             "feat", self._head(), ["src/engine.py", "old_helper"])

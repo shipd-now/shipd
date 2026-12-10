@@ -569,16 +569,17 @@ def collect_findings(root, change):
 # ---------------------------------------------------------------------------
 
 
-def _resolve_planned_at(plan_path, base):
+def _resolve_planned_at(root, base):
     """Return ``(sha, reason)``: the full commit id of ``git merge-base HEAD
-    <base>`` run from the plan's own directory (so a linked worktree or an
-    external store anchors correctly), or ``(None, reason)`` when git is
-    absent, the directory is not in a work tree, or the ref is unresolvable.
-    Never raises: the gate's verdict is about context, not git."""
+    <base>`` run from the code repo root ``root`` — never the plan's own
+    directory, which under an external ``store_root`` is a different
+    repository whose commits the drift check cannot find — or ``(None,
+    reason)`` when git is absent, ``root`` is not in a work tree, or the ref
+    is unresolvable. Never raises: the gate's verdict is about context, not
+    git."""
     try:
         r = subprocess.run(
-            ["git", "-C", os.path.dirname(os.path.abspath(plan_path)),
-             "merge-base", "HEAD", base],
+            ["git", "-C", os.path.abspath(root), "merge-base", "HEAD", base],
             capture_output=True, text=True)
     except OSError as exc:
         return None, "git unavailable: %s" % exc
@@ -650,7 +651,7 @@ def run_gate(root, change, base="main"):
         # Pass: remove any stale gate section, stamp the plan, promote to
         # ready (context-gate plan-stamp-write).
         text = _strip_gate_section(_read(plan_path))
-        sha, reason = _resolve_planned_at(plan_path, base)
+        sha, reason = _resolve_planned_at(root, base)
         gated_hash = sc.plan_gated_hash(text)
         text = sc.write_plan_stamp(text, sha, gated_hash)
         if sha is None:

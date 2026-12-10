@@ -161,7 +161,7 @@ id: plan-stamp-write
 
 When the gate passes a change, it SHALL write two header metadata lines into
 the plan — `Planned-at: <sha>`, the full commit id of `git merge-base HEAD
-<base>` resolved from the plan's own directory with `--base` defaulting to
+<base>` resolved from the code repo root (never an external store) with `--base` defaulting to
 `main`, and `Gated-hash: <hash>`, the engine's normalized content hash of the
 plan text with the `Status:` line and both stamp lines excluded — replacing
 existing stamp lines in place and otherwise appending them, `Planned-at`

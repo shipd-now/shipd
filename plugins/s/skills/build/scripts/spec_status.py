@@ -1920,13 +1920,17 @@ def _drift_present(hosting_root, ref, symbols, exclude):
     path relative to ``hosting_root``) is left out of the search: the change's
     own directory, whose plan text names every symbol it cites and would
     otherwise make a symbol the plan introduces read as present at a stamp
-    that contains the plan."""
+    that contains the plan. ``exclude`` is ``None`` when the change lives in
+    an external store outside the repo: git rejects an out-of-repo pathspec,
+    and the store's files are never in the searched tree anyway."""
     if not symbols:
         return set()
     args = ["grep", "-o", "-h", "-w", "-F"]
     for symbol in symbols:
         args += ["-e", symbol]
-    args += [ref, "--", ".", ":(exclude)%s" % exclude]
+    args += [ref, "--", "."]
+    if exclude is not None:
+        args.append(":(exclude)%s" % exclude)
     rc, out = _git_run(hosting_root, *args)
     if rc == 1:
         return set()
@@ -1974,6 +1978,10 @@ def _drift_measure(hosting_root, change, base_ref, base_sha):
     change_dir = _change_dir(hosting_root, change)
     paths, symbols = _drift_cited(change_dir)
     own_dir = os.path.relpath(change_dir, hosting_root)
+    if own_dir == os.pardir or own_dir.startswith(os.pardir + os.sep):
+        # An external store_root keeps the change outside the repo; there is
+        # nothing in the repo tree to exclude.
+        own_dir = None
     findings = (_drift_file_findings(hosting_root, stamp, base_sha, paths)
                 + _drift_symbol_findings(hosting_root, stamp, base_sha,
                                          symbols, own_dir)
