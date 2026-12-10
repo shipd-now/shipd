@@ -863,6 +863,51 @@ class StampTest(SpecGateTestBase):
         self.assertEqual(self._stamp_lines(text), before)
 
 
+class ExternalStoreStampTest(SpecGateTestBase):
+    """Under an external ``store_root`` that is its own git repo, the stamp
+    is the code repo's merge-base, never a store commit (context-gate
+    plan-stamp-write)."""
+
+    def test_planned_at_is_a_code_repo_commit(self):
+        import json
+        store_repo = tempfile.mkdtemp(prefix="spec-gate-store-")
+        self.addCleanup(shutil.rmtree, store_repo, ignore_errors=True)
+        store_root = os.path.join(store_repo, "specs")
+        with open(os.path.join(self.root, ".shipd-config.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"store_root": store_root}, fh)
+        self._init_git()
+        code_sha = self._rev("main")
+        cdir = os.path.join(store_root, os.path.basename(self.root),
+                            "planned", "feat")
+        os.makedirs(os.path.join(cdir, "specs", "widget"))
+        for rel, text in (("plan.md", STAMP_PLAN % "feat"),
+                          ("specs/widget/spec.md", CLEAN_DELTA),
+                          ("tasks.md", CLEAN_TASKS)):
+            with open(os.path.join(cdir, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+        def sgit(*args):
+            return subprocess.run(["git", "-C", store_repo, *args],
+                                  capture_output=True, text=True, check=True)
+        sgit("init", "-q", "-b", "main")
+        sgit("config", "user.email", "test@example.com")
+        sgit("config", "user.name", "Test")
+        sgit("config", "commit.gpgsign", "false")
+        sgit("add", "-A")
+        sgit("commit", "-q", "-m", "store baseline")
+        store_sha = sgit("rev-parse", "HEAD").stdout.strip()
+
+        r = self.cli("feat")
+        self.assertEqual(r.returncode, 0, self.out(r))
+        with open(os.path.join(cdir, "plan.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("Planned-at: %s\n" % code_sha, text)
+        self.assertNotIn(store_sha, text)
+        # The stamp names a commit object of the code repo.
+        self._git("cat-file", "-e", "%s^{commit}" % code_sha)
+
+
 class CheckModeTest(SpecGateTestBase):
     """``spec_gate.py <change> --check``: every gate check plus the
     ``Gated-hash`` mismatch check, read-only (context-gate gate-check-mode)."""
