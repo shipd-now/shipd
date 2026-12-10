@@ -161,8 +161,8 @@ id: plan-stamp-write
 
 When the gate passes a change, it SHALL write two header metadata lines into
 the plan — `Planned-at: <sha>`, the full commit id of `git merge-base HEAD
-<base>` resolved from the code repo root (never an external store) with `--base` defaulting to
-`main`, and `Gated-hash: <hash>`, the engine's normalized content hash of the
+<base>` resolved from the code repo root (never an external store) with
+`--base` defaulting to `main`, and `Gated-hash: <hash>`, the engine's normalized content hash of the
 plan text with the `Status:` line and both stamp lines excluded — replacing
 existing stamp lines in place and otherwise appending them, `Planned-at`
 first, as the last lines of the header metadata block. If the base cannot be
@@ -179,6 +179,13 @@ only.
 - **THEN** the header reads `Status: ready`, `Epic: e`, `Planned-at: <40-hex
   sha of merge-base HEAD main>`, `Gated-hash: <12-hex>` in that order, and
   `parse_plan_metadata` returns all three metadata pairs
+
+#### Scenario: An external store stamps a code repo commit
+- **GIVEN** a clean draft plan in an external `store_root` that is its own
+  git repo, gated from a code repo
+- **WHEN** `spec_gate.py <change>` runs from the code repo
+- **THEN** `Planned-at` is the code repo's `git merge-base HEAD main` and
+  names no store commit
 
 #### Scenario: Re-gate replaces the stamp in place
 - **GIVEN** a stamped `ready` plan whose `## Idea` was edited

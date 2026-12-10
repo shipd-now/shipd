@@ -1856,6 +1856,14 @@ def _drift_stamp(hosting_root, change):
                 % (change, planned_at, hosting_root, change))
         return sha, "stamp"
     relpath = os.path.relpath(plan_path, hosting_root)
+    if relpath == os.pardir or relpath.startswith(os.pardir + os.sep):
+        # An external store_root keeps the plan outside the repo, so the
+        # repo's history holds no commit for it: only a stamp can measure it.
+        raise _DriftUnmeasurable(
+            "no-stamp",
+            "change '%s' has no Planned-at stamp and its plan.md is in an "
+            "external store outside %s; gate it with spec_gate.py %s"
+            % (change, hosting_root, change))
     rc, out = _git_run(hosting_root, "log", "-1", "--format=%H", "--", relpath)
     sha = out.strip() if rc == 0 else ""
     if not sha:

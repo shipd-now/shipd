@@ -242,8 +242,9 @@ lint error.
   remediates. The slug need not resolve to an existing change.
 - **`Planned-at:`** — the 7–40 character lowercase hex commit id the context
   gate stamped: `git merge-base HEAD <base>` (`--base`, default `main`),
-  resolved from the code repo root (never an external store). The gate omits it when that commit
-  cannot be resolved, for example outside a git work tree.
+  resolved from the code repo root (never an external store). The gate omits
+  it when that commit cannot be resolved, for example outside a git work
+  tree.
 - **`Gated-hash:`** — the 12-character lowercase hex content hash of the plan
   the gate approved, excluding the `Status:` line and both stamp lines. A
   whitespace-only edit does not change it.

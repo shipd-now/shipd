@@ -50,8 +50,8 @@ entry passes; it is not provisional. The placeholder check (2) skips the
 question may quote a marker word.
 
 The plan stamp (context-gate plan-stamp-write): on a pass the gate writes
-``Planned-at: <sha>`` — ``git merge-base HEAD <base>`` resolved from the plan's
-own directory, ``--base`` defaulting to ``main`` — and ``Gated-hash: <hash>`` —
+``Planned-at: <sha>`` — ``git merge-base HEAD <base>`` resolved from the code
+repo root (never an external store), ``--base`` defaulting to ``main`` — and ``Gated-hash: <hash>`` —
 :func:`spec_common.plan_gated_hash` of the stripped plan — as the last lines of
 the header metadata block, replacing existing stamp lines in place. When the
 base cannot be resolved (no git, no work tree, unresolvable ref) the
