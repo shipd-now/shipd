@@ -675,7 +675,7 @@ class PostTest(unittest.TestCase):
 
     def test_failed_login_read_drops_the_for_segment_and_still_posts(self):
         gh = FakeGh(files=[{"filename": "a.py", "patch": PATCH_A}],
-                    user_fail=True)
+                    user_fail=True, viewer=None)
         findings = [{"id": "f1", "severity": "high", "locations": ["a.py:5"],
                      "what": "boom", "why": "w", "fix": "x"}]
         review_gate.post(
@@ -1212,12 +1212,40 @@ class ReviewEventTest(unittest.TestCase):
         self.assertEqual(gh.review_posts[1]["comments"], [])
         self.assertEqual(result["review_event"], "COMMENT")
 
+    def test_app_token_login_falls_back_to_the_graphql_viewer(self):
+        # A GitHub App installation token is refused ``gh api user``; the
+        # GraphQL viewer names the bot, so a clean pass still approves.
+        gh = self._gh(user_fail=True, viewer="cursor[bot]")
+        result, _ = self._post(gh, _review(verdict="pass"))
+        self.assertEqual(self._events(gh), ["APPROVE"])
+        self.assertEqual(result["review_event"], "APPROVE")
+        self.assertTrue(any(a[:2] == ["api", "graphql"] and
+                            "query={viewer{login}}" in a
+                            for a, _ in gh.calls))
+
+    def test_user_token_login_skips_the_graphql_viewer(self):
+        gh = self._gh()
+        self._post(gh, _review(verdict="pass"))
+        self.assertFalse(any("query={viewer{login}}" in a
+                             for a, _ in gh.calls))
+
+    def test_app_author_matches_its_bot_login(self):
+        # ``gh pr view`` names an App author ``app/<slug>``; the viewer
+        # names it ``<slug>[bot]``. They are one account: no self-approval.
+        gh = self._gh(user_fail=True, viewer="cursor[bot]",
+                      pr_author="app/cursor")
+        result, lines = self._post(gh, _review(verdict="pass"))
+        self.assertEqual(self._events(gh), ["COMMENT"])
+        self.assertEqual(result["review_event"], "COMMENT")
+        self.assertEqual(len([l for l in lines if "self-approval" in l]), 1)
+
     def test_unreadable_login_falls_back_to_comment(self):
-        gh = self._gh(user_fail=True)
+        # Neither ``gh api user`` nor the GraphQL viewer names a login.
+        gh = self._gh(user_fail=True, viewer=None)
         self._post(gh, _review(verdict="changes-requested",
                                findings=self.FINDINGS))
         self.assertEqual(self._events(gh), ["COMMENT"])
-        gh = self._gh(user_fail=True)
+        gh = self._gh(user_fail=True, viewer=None)
         result, _ = self._post(gh, _review(verdict="pass"))
         self.assertEqual(self._events(gh), ["COMMENT"])
         self.assertEqual(gh.review_posts[0]["comments"], [])
@@ -2924,9 +2952,10 @@ class RoomImportTest(unittest.TestCase):
             isinstance(node, ast.Import)
             and any(a.name == "room_schema" for a in node.names)
             for node in tree.body), "room_schema not imported at module scope")
-        # ``room_claim`` is imported lazily, only for a room claim fence.
+        # ``room_claim`` is imported lazily, only for a room claim fence;
+        # ``room`` lazily, for the acting login and the same-account match.
         outside = sorted(
-            name for name in top - {"room_schema", "room_claim"}
+            name for name in top - {"room_schema", "room_claim", "room"}
             if name not in sys.stdlib_module_names)
         self.assertEqual(outside, [])
         self.assertIs(review_gate.room_schema, room_schema)
