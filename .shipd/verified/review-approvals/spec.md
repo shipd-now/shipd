@@ -8,8 +8,10 @@ chosen from the `semantic-review` status state it sets: `APPROVE` when the
 state is `success` and `REQUEST_CHANGES` when it is `failure`, under every
 disposition scope. It SHALL submit exactly one such review per post, with a
 body only and no inline comments when no finding anchors. When the acting
-login (read once from `gh api user`) equals the pull request's author
-(`gh pr view --json author`, compared case-insensitively), or either login
+login (read once from `gh api user`, falling back to the GraphQL viewer when
+that fails, as a GitHub App installation token does) names the pull request's
+author (`gh pr view --json author`, compared case-insensitively, with an
+App's `app/<slug>` and `<slug>[bot]` names equal), or either login
 cannot be read, it SHALL NOT attempt an approval or change request: it SHALL
 submit exactly one `COMMENT` review, with a body only when no finding
 anchors, so that every post leaves a review that states its verdict. When the
@@ -56,7 +58,8 @@ doc SHALL name the verdict line the review body carries.
   comments, and the result's `review_event` is `COMMENT`
 
 #### Scenario: An unreadable login falls back to a comment
-- **WHEN** `gh api user` or the author read fails
+- **WHEN** both `gh api user` and the GraphQL viewer read fail, or the author
+  read fails
 - **THEN** the review is submitted as `COMMENT`, never as a decision
 
 #### Scenario: A rejected decision retries then degrades

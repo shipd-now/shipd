@@ -131,8 +131,11 @@ The flow:
    not change get their own `Already there, reached by this change` section;
    neither blocks. The review it
    submits follows that status: `APPROVE` on `success`, `REQUEST_CHANGES` on
-   `failure`. An acting login equal to the pull request's author (or an
-   unreadable login) submits one `COMMENT` review on every post instead. It
+   `failure`. An acting login equal to the pull request's author submits one
+   `COMMENT` review on every post instead. The login is read from `gh api
+   user`, then the GraphQL viewer (a GitHub App token is refused `/user`), and
+   an App's `app/<slug>` and `<slug>[bot]` names match. An unreadable login
+   submits `COMMENT` too. It
    always has a body, and carries no inline comments when no finding anchors.
    Before any of
    that, it computes the pull request's own merge base from `baseRefOid` and

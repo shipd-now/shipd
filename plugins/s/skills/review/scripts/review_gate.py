@@ -1287,15 +1287,12 @@ def _review_comment(f, path, line, commentable=None, location_index=0,
 
 
 def _acting_login(gh):
-    """The login ``gh api user`` answers, or ``""`` when it cannot be read."""
-    rc, out, _err = gh(["api", "user"])
-    if rc != 0:
-        return ""
-    try:
-        data = json.loads(out or "null")
-    except ValueError:
-        return ""
-    return str(data.get("login") or "") if isinstance(data, dict) else ""
+    """The login the gate posts as, or ``""`` when it cannot be read.
+
+    Reuses the room's reader: ``gh api user`` first, then the GraphQL
+    viewer, because a GitHub App installation token is refused ``/user``."""
+    import room
+    return room._login(gh, {})
 
 
 def _pr_author(gh, pr):
@@ -1313,9 +1310,12 @@ def _pr_author(gh, pr):
 
 def _review_event(state, login, author):
     """The review event for status ``state``: the neutral ``COMMENT`` when
-    either login is unknown or they match (case-insensitively) — GitHub
-    rejects self-approval — else the decision the state maps to."""
-    if not login or not author or login.lower() == author.lower():
+    either login is unknown or they name one account — GitHub rejects
+    self-approval — else the decision the state maps to.
+    ``room.same_account`` ignores case and matches a GitHub App's two names
+    (``app/<slug>`` and ``<slug>[bot]``)."""
+    import room
+    if not login or not author or room.same_account(login, author):
         return NEUTRAL_EVENT
     return DECISION_EVENTS[state]
 
