@@ -58,7 +58,8 @@ doc SHALL name the verdict line the review body carries.
   comments, and the result's `review_event` is `COMMENT`
 
 #### Scenario: An unreadable login falls back to a comment
-- **WHEN** `gh api user` or the author read fails
+- **WHEN** both `gh api user` and the GraphQL viewer read fail, or the author
+  read fails
 - **THEN** the review is submitted as `COMMENT`, never as a decision
 
 #### Scenario: A rejected decision retries then degrades
