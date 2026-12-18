@@ -55,6 +55,14 @@ nothing:
 - `room-to=<name>` — passes straight through as `--room-to`. Each finding task
   is addressed to that agent. It needs `room-agent`.
 
+One environment variable shapes the posted text: `SHIPD_REVIEW_BYLINE`. A bot
+account's reviews read as the bot — `cursor[bot]` tells a PR author nothing
+about whose automation reviewed them. Set `SHIPD_REVIEW_BYLINE` to a line
+naming the owner (e.g. `Requested by @mikkel-sc · GitHub Fan → Grok Build
+automation`) and the poster renders it verbatim under the summary comment's
+brand line and under the submitted review's speaker heading. Unset or blank
+renders nothing. Keep it one line, no emoji.
+
 Never resolve the pipeline configuration yourself — this skill reads no
 `autonomous-pipeline` key and infers no options. Whatever the invoker did not
 pass, take as the default.

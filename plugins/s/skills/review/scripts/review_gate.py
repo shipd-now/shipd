@@ -94,6 +94,18 @@ LEGACY_MARKER = "<!-- am-semantic-review -->"
 # MARKER above stays line 1 and unbranded, so upsert matching is untouched.
 BRAND_LINE = "**☕ shipd** semantic review"
 
+# Environment variable naming who a posted review runs for — a bot account's
+# owner, so a review posted as `cursor[bot]` still names the person whose
+# automation sent it. Rendered verbatim on its own line directly under the
+# brand line in the summary comment, and under the speaker heading in the
+# submitted review's body. Empty or unset renders nothing.
+BYLINE_ENV = "SHIPD_REVIEW_BYLINE"
+
+
+def _byline():
+    """The ``SHIPD_REVIEW_BYLINE`` value, stripped, or ``""``."""
+    return (os.environ.get(BYLINE_ENV) or "").strip()
+
 # The gate's fixed participant identity in the PR room — the status context's
 # own name, so the room and the required check name the same agent — and the
 # skill an anchored finding's task asks a picker to have.
@@ -726,7 +738,8 @@ def render_summary(review, unanchored, disposition="all", model=None,
                    files=None, fast_pass_outcome=None, room=None,
                    head=None, earlier=None):
     """Render the marker-tagged summary comment body: the ☕ brand line, the
-    verdict header, effort, the policy provenance lines, the
+    ``SHIPD_REVIEW_BYLINE`` line when set, the verdict header, effort, the
+    policy provenance lines, the
     ``# | rating | details`` findings table (or ``NO_PROBLEMS`` in its
     place), an "Additional findings" section carrying the ``unanchored``
     findings in full (they get no inline comment), and — given the PR's
@@ -753,8 +766,12 @@ def render_summary(review, unanchored, disposition="all", model=None,
     ``room`` the body is unchanged."""
     verdict = review.get("verdict")
     findings = review.get("findings") or []
-    out = [MARKER, "", BRAND_LINE, "", _verdict_header(verdict), "",
-           "Effort: %s/5" % review.get("effort", "?")]
+    out = [MARKER, "", BRAND_LINE]
+    byline = _byline()
+    if byline:
+        out += ["", byline]
+    out += ["", _verdict_header(verdict), "",
+            "Effort: %s/5" % review.get("effort", "?")]
     if disposition and disposition != "all":
         out.append("Disposition: %s" % disposition)
     if model:
@@ -1354,8 +1371,15 @@ def _post_review(gh, repo, number, sha, anchored, event, login,
     pointer = ("Semantic review: %d inline comments. Full report in the "
                "summary comment." % len(comments) if comments else
                "Semantic review posted. Full report in the summary comment.")
-    body = ("%s\n\n%s" % (heading, summary) if summary
-            else "\n".join(l for l in (heading, verdict, pointer) if l))
+    byline = _byline()
+    if byline:
+        head_block = "%s\n\n%s" % (heading, byline)
+        body = ("%s\n\n%s" % (head_block, summary) if summary
+                else "\n\n".join(l for l in (head_block, verdict, pointer)
+                                 if l))
+    else:
+        body = ("%s\n\n%s" % (heading, summary) if summary
+                else "\n".join(l for l in (heading, verdict, pointer) if l))
     payload = json.dumps({"commit_id": sha, "event": event,
                           "body": body, "comments": comments})
     rc, _out, _err = gh(["api", "repos/%s/pulls/%d/reviews" % (repo, number),

@@ -592,6 +592,49 @@ class SummaryBrandTest(unittest.TestCase):
         self.assertNotIn("☕", MARKER)
 
 
+class BylineTest(unittest.TestCase):
+    """SHIPD_REVIEW_BYLINE names who a bot-posted review runs for: one line
+    under the summary's brand line, and one under the review body's speaker
+    heading. Unset or blank renders nothing and changes nothing."""
+
+    BYLINE = "Requested by @mikkel-sc · GitHub Fan → Grok Build automation"
+
+    def test_summary_carries_the_byline_under_the_brand_line(self):
+        with mock.patch.dict(os.environ,
+                             {review_gate.BYLINE_ENV: self.BYLINE}):
+            lines = review_gate.render_summary(_review(verdict="pass"),
+                                               []).split("\n")
+        self.assertEqual(lines[0], MARKER)
+        rest = [ln for ln in lines[1:] if ln.strip()]
+        self.assertEqual(rest[0], review_gate.BRAND_LINE)
+        self.assertEqual(rest[1], self.BYLINE)
+        self.assertTrue(rest[2].startswith("## Findings:"))
+
+    def test_unset_or_blank_byline_renders_nothing(self):
+        for value in (None, "", "   "):
+            env = {} if value is None else {review_gate.BYLINE_ENV: value}
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop(review_gate.BYLINE_ENV, None) \
+                    if value is None else None
+                lines = review_gate.render_summary(_review(verdict="pass"),
+                                                   []).split("\n")
+            rest = [ln for ln in lines[1:] if ln.strip()]
+            self.assertEqual(rest[0], review_gate.BRAND_LINE)
+            self.assertTrue(rest[1].startswith("## Findings:"))
+
+    def test_review_body_carries_the_byline_under_the_heading(self):
+        gh = FakeGh(head_sha="dbc5a97a171186")
+        with mock.patch.dict(os.environ,
+                             {review_gate.BYLINE_ENV: self.BYLINE}):
+            review_gate.post("7", _review(verdict="pass"), gh)
+        lines = gh.review_posts[0]["body"].split("\n")
+        self.assertTrue(lines[0].startswith("### ☕ shipd · "))
+        self.assertEqual(lines[2], self.BYLINE)
+        self.assertEqual(lines[4],
+                         "**✅ Ship it** — no findings · commit `dbc5a97`")
+        self.assertIn(self.BYLINE, gh.summary_body())
+
+
 class PostTest(unittest.TestCase):
     def test_pass_verdict_creates_comment_and_success_status(self):
         gh = FakeGh()
