@@ -111,9 +111,11 @@ def _byline_raw():
 
 def _byline():
     """The byline to render: the stripped value, or ``""`` when it is unset,
-    blank, or still holds a line break (a byline is one line)."""
+    blank, or still holds a line break (a byline is one line). A line break
+    is anything ``str.splitlines`` breaks on, as ``_review_body_summary``
+    splits the rendered summary that way."""
     value = _byline_raw()
-    return "" if "\n" in value or "\r" in value else value
+    return "" if len(value.splitlines()) > 1 else value
 
 # The gate's fixed participant identity in the PR room — the status context's
 # own name, so the room and the required check name the same agent — and the
@@ -770,8 +772,10 @@ def render_summary(review, unanchored, disposition="all", model=None,
     Given ``head`` (the PR head sha), a hidden ``HEAD_MARKER_FMT`` line
     records it just before the card line. Given a non-empty ``earlier`` (see
     ``earlier_reviews``), a collapsed ``Earlier reviews`` block lists those
-    entries after the fast-pass line. Without ``head``, ``earlier``, and
-    ``room`` the body is unchanged."""
+    entries after the fast-pass line. A one-line ``SHIPD_REVIEW_BYLINE``
+    value (``_byline``) renders as its own paragraph between the brand line
+    and the verdict header. Without ``head``, ``earlier``, ``room`` and a
+    byline the body is unchanged."""
     verdict = review.get("verdict")
     findings = review.get("findings") or []
     out = [MARKER, "", BRAND_LINE]
@@ -1366,7 +1370,9 @@ def _post_review(gh, repo, number, sha, anchored, event, login,
     the room's agent; given ``summary`` (the rendered full summary, minus its
     hidden marker line) the body is the heading, a blank line, then that
     summary, in place of the pointer; otherwise it is the heading, the
-    ``verdict`` line (`_verdict_line`), then the pointer."""
+    ``verdict`` line (`_verdict_line`), then the pointer. A one-line
+    ``SHIPD_REVIEW_BYLINE`` value adds its own paragraph right after the
+    heading, ahead of the rest."""
     comments = [
         _review_comment(f, p, ln,
                         None if commentable is None

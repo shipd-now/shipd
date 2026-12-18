@@ -55,7 +55,7 @@ nothing:
 - `room-to=<name>` — passes straight through as `--room-to`. Each finding task
   is addressed to that agent. It needs `room-agent`.
 
-One environment variable shapes the posted text: `SHIPD_REVIEW_BYLINE`. A
+The environment variable `SHIPD_REVIEW_BYLINE` adds an attribution line. A
 review posted as a bot, such as `cursor[bot]`, does not say whose automation
 sent it. Set the variable to one line naming that person, such as `Requested
 by @mikkel-sc · GitHub Fan → Grok Build automation`. The poster renders it

@@ -83,10 +83,17 @@ def setUpModule():
     global _fake_git_patcher
     _fake_git_patcher = mock.patch.object(review_gate, "_default_git", FakeGit())
     _fake_git_patcher.start()
+    # A shell that sets SHIPD_REVIEW_BYLINE (the factory does) would add a
+    # byline to every rendered body; the tests run with it unset.
+    global _byline_env_patcher
+    _byline_env_patcher = mock.patch.dict(os.environ)
+    _byline_env_patcher.start()
+    os.environ.pop(review_gate.BYLINE_ENV, None)
 
 
 def tearDownModule():
     _fake_git_patcher.stop()
+    _byline_env_patcher.stop()
 
 
 MARKER = "<!-- shipd-semantic-review -->"
@@ -644,14 +651,16 @@ class BylineTest(unittest.TestCase):
 
     def test_unset_blank_and_multiline_post_unchanged_bodies(self):
         plain, plain_lines = self._post(None)
-        for value in ("", "   ", "first\nsecond", "first\r\nsecond"):
+        for value in ("", "   ", "first\nsecond", "first\r\nsecond",
+                      "first\u2028second", "first\x85second"):
             gh, lines = self._post(value)
             self.assertEqual(gh.summary_body(), plain.summary_body(), value)
             self.assertEqual(gh.review_posts[0]["body"],
                              plain.review_posts[0]["body"], value)
             warned = [l for l in lines
                       if l == review_gate.BYLINE_MULTILINE_WARNING]
-            self.assertEqual(len(warned), 1 if "\n" in value else 0, value)
+            self.assertEqual(len(warned),
+                             1 if len(value.splitlines()) > 1 else 0, value)
         self.assertNotIn(review_gate.BYLINE_MULTILINE_WARNING, plain_lines)
 
 
