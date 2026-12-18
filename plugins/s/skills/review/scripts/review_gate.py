@@ -94,6 +94,29 @@ LEGACY_MARKER = "<!-- am-semantic-review -->"
 # MARKER above stays line 1 and unbranded, so upsert matching is untouched.
 BRAND_LINE = "**☕ shipd** semantic review"
 
+# The environment variable naming who a posted review runs for, so a review
+# posted as a bot (``cursor[bot]``) still names the person whose automation
+# sent it. Its value renders verbatim on its own line under the summary
+# comment's brand line and under the submitted review's speaker heading.
+BYLINE_ENV = "SHIPD_REVIEW_BYLINE"
+BYLINE_MULTILINE_WARNING = ("warning: SHIPD_REVIEW_BYLINE spans several "
+                            "lines; posting without a byline")
+
+
+def _byline_raw():
+    """The ``SHIPD_REVIEW_BYLINE`` value with surrounding whitespace
+    stripped, or ``""`` when it is unset or blank."""
+    return (os.environ.get(BYLINE_ENV) or "").strip()
+
+
+def _byline():
+    """The byline to render: the stripped value, or ``""`` when it is unset,
+    blank, or still holds a line break (a byline is one line). A line break
+    is anything ``str.splitlines`` breaks on, as ``_review_body_summary``
+    splits the rendered summary that way."""
+    value = _byline_raw()
+    return "" if len(value.splitlines()) > 1 else value
+
 # The gate's fixed participant identity in the PR room — the status context's
 # own name, so the room and the required check name the same agent — and the
 # skill an anchored finding's task asks a picker to have.
@@ -749,11 +772,17 @@ def render_summary(review, unanchored, disposition="all", model=None,
     Given ``head`` (the PR head sha), a hidden ``HEAD_MARKER_FMT`` line
     records it just before the card line. Given a non-empty ``earlier`` (see
     ``earlier_reviews``), a collapsed ``Earlier reviews`` block lists those
-    entries after the fast-pass line. Without ``head``, ``earlier``, and
-    ``room`` the body is unchanged."""
+    entries after the fast-pass line. A one-line ``SHIPD_REVIEW_BYLINE``
+    value (``_byline``) renders as its own paragraph between the brand line
+    and the verdict header. Without ``head``, ``earlier``, ``room`` and a
+    byline the body is unchanged."""
     verdict = review.get("verdict")
     findings = review.get("findings") or []
-    out = [MARKER, "", BRAND_LINE, "", _verdict_header(verdict), "",
+    out = [MARKER, "", BRAND_LINE]
+    byline = _byline()
+    if byline:
+        out += ["", byline]
+    out += ["", _verdict_header(verdict), "",
            "Effort: %s/5" % review.get("effort", "?")]
     if disposition and disposition != "all":
         out.append("Disposition: %s" % disposition)
@@ -1341,7 +1370,9 @@ def _post_review(gh, repo, number, sha, anchored, event, login,
     the room's agent; given ``summary`` (the rendered full summary, minus its
     hidden marker line) the body is the heading, a blank line, then that
     summary, in place of the pointer; otherwise it is the heading, the
-    ``verdict`` line (`_verdict_line`), then the pointer."""
+    ``verdict`` line (`_verdict_line`), then the pointer. A one-line
+    ``SHIPD_REVIEW_BYLINE`` value adds its own paragraph right after the
+    heading, ahead of the rest."""
     comments = [
         _review_comment(f, p, ln,
                         None if commentable is None
@@ -1356,6 +1387,11 @@ def _post_review(gh, repo, number, sha, anchored, event, login,
                "Semantic review posted. Full report in the summary comment.")
     body = ("%s\n\n%s" % (heading, summary) if summary
             else "\n".join(l for l in (heading, verdict, pointer) if l))
+    byline = _byline()
+    if byline:
+        # One paragraph under the heading; the rest of the body is unchanged.
+        rest = body[len(heading):].lstrip("\n")
+        body = "%s\n\n%s\n\n%s" % (heading, byline, rest)
     payload = json.dumps({"commit_id": sha, "event": event,
                           "body": body, "comments": comments})
     rc, _out, _err = gh(["api", "repos/%s/pulls/%d/reviews" % (repo, number),
@@ -1378,12 +1414,18 @@ def _gate_workflow_present(gh, repo, base_sha):
 
 def _review_body_summary(text):
     """``render_summary`` text without its hidden marker line and the blank
-    line after it, for use as a review body."""
+    line after it, for use as a review body. The byline paragraph under the
+    brand line is dropped too: ``_post_review`` places it under the speaker
+    heading, once."""
     lines = text.splitlines()
     if lines and lines[0] == MARKER:
         lines = lines[1:]
         if lines and not lines[0].strip():
             lines = lines[1:]
+    byline = _byline()
+    if (byline and lines[:1] == [BRAND_LINE] and len(lines) >= 3
+            and not lines[1].strip() and lines[2] == byline):
+        lines = lines[:1] + lines[3:]
     return "\n".join(lines) + "\n"
 
 
@@ -1519,6 +1561,8 @@ def post(pr, review, gh, out=_noop, disposition="all", model=None, git=None,
                     _status_description(review, disposition), comment_url)
     out("summary comment: %s" % (comment_url or "(created)"))
 
+    if _byline_raw() and not _byline():
+        out(BYLINE_MULTILINE_WARNING)
     login = _acting_login(gh)
     author = _pr_author(gh, pr)
     event = _review_event(state, login, author)

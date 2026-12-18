@@ -1070,10 +1070,10 @@ successful pass.
 ### Requirement: Summary comment brand mark
 id: summary-brand-mark
 
-When `review_gate.py post` renders the marker-tagged summary comment, the system SHALL open the comment's visible body with the brand line `**☕ shipd** semantic review` — after the hidden `<!-- shipd-semantic-review -->` marker and before the `## Findings:` verdict header — on fresh posts and in-place re-post edits alike, leaving the marker line itself byte-identical.
+When `review_gate.py post` renders the marker-tagged summary comment, the system SHALL open the comment's visible body with the brand line `**☕ shipd** semantic review` — after the hidden `<!-- shipd-semantic-review -->` marker and before the `## Findings:` verdict header — on fresh posts and in-place re-post edits alike, leaving the marker line itself byte-identical. When the `SHIPD_REVIEW_BYLINE` environment variable holds a one-line value, the system SHALL render that value verbatim as its own paragraph between the brand line and the verdict header, and once under the submitted review's speaker heading; an unset, blank or multi-line value SHALL render nothing.
 
 #### Scenario: Summary opens with the brand line
-- **WHEN** the summary body is rendered for any review JSON
+- **WHEN** the summary body is rendered for any review JSON with `SHIPD_REVIEW_BYLINE` unset
 - **THEN** the first non-blank line after the hidden marker is `**☕ shipd** semantic review`, and the `## Findings:` verdict header follows it
 
 #### Scenario: Machine surfaces stay unbranded
