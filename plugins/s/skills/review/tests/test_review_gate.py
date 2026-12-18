@@ -592,6 +592,69 @@ class SummaryBrandTest(unittest.TestCase):
         self.assertNotIn("☕", MARKER)
 
 
+class BylineTest(unittest.TestCase):
+    """SHIPD_REVIEW_BYLINE names who a bot-posted review runs for: one line
+    under the summary's brand line and one under the review body's speaker
+    heading. Unset, blank or multi-line renders nothing."""
+
+    BYLINE = "Requested by @mikkel-sc \u00b7 GitHub Fan \u2192 Grok Build automation"
+
+    def _post(self, value, **kw):
+        env = {} if value is None else {review_gate.BYLINE_ENV: value}
+        gh = FakeGh(head_sha="dbc5a97a171186")
+        lines = []
+        with mock.patch.dict(os.environ, env):
+            if value is None:
+                os.environ.pop(review_gate.BYLINE_ENV, None)
+            review_gate.post("7", _review(verdict="pass"), gh,
+                             out=lines.append, **kw)
+        return gh, lines
+
+    def test_summary_and_review_body_carry_the_byline(self):
+        gh, _ = self._post(self.BYLINE)
+        summary = gh.summary_body().split("\n")
+        self.assertEqual(summary[0], MARKER)
+        rest = [ln for ln in summary[1:] if ln.strip()]
+        self.assertEqual(rest[:2], [review_gate.BRAND_LINE, self.BYLINE])
+        self.assertTrue(rest[2].startswith("## Findings:"))
+        body = gh.review_posts[0]["body"].split("\n")
+        self.assertTrue(body[0].startswith("### "))
+        self.assertEqual(body[1:4], ["", self.BYLINE, ""])
+        self.assertEqual(body[4],
+                         "**\u2705 Ship it** \u2014 no findings \u00b7 commit `dbc5a97`")
+        self.assertEqual(body[5], "Semantic review posted. Full report in the "
+                                  "summary comment.")
+
+    def test_reposting_edits_the_same_summary_with_the_marker_first(self):
+        gh, _ = self._post(self.BYLINE)
+        with mock.patch.dict(os.environ,
+                             {review_gate.BYLINE_ENV: self.BYLINE}):
+            review_gate.post("7", _review(verdict="pass"), gh)
+        self.assertTrue(gh.comment_patch_calls())
+        self.assertEqual(len(gh.comment_create_calls()), 1)
+        self.assertEqual(gh.summary_body().split("\n")[0], MARKER)
+        self.assertEqual(gh.summary_body().count(self.BYLINE), 1)
+
+    def test_room_review_body_carries_the_byline_once(self):
+        gh, _ = self._post(self.BYLINE, room_agent="reviewer-b")
+        body = gh.review_posts[0]["body"]
+        self.assertEqual(body.count(self.BYLINE), 1)
+        self.assertEqual(body.split("\n")[2], self.BYLINE)
+        self.assertIn("## Findings:", body)
+
+    def test_unset_blank_and_multiline_post_unchanged_bodies(self):
+        plain, plain_lines = self._post(None)
+        for value in ("", "   ", "first\nsecond", "first\r\nsecond"):
+            gh, lines = self._post(value)
+            self.assertEqual(gh.summary_body(), plain.summary_body(), value)
+            self.assertEqual(gh.review_posts[0]["body"],
+                             plain.review_posts[0]["body"], value)
+            warned = [l for l in lines
+                      if l == review_gate.BYLINE_MULTILINE_WARNING]
+            self.assertEqual(len(warned), 1 if "\n" in value else 0, value)
+        self.assertNotIn(review_gate.BYLINE_MULTILINE_WARNING, plain_lines)
+
+
 class PostTest(unittest.TestCase):
     def test_pass_verdict_creates_comment_and_success_status(self):
         gh = FakeGh()
